@@ -65,7 +65,15 @@ export function BarcodeScanner({
 
         await html5QrCode.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 240, height: 180 } },
+          {
+            fps: 8,
+            qrbox: { width: 240, height: 180 },
+            videoConstraints: {
+              facingMode: "environment",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+          },
           (decodedText) => {
             const digits = decodedText.replace(/\D/g, "");
             if (digits.length < 8) return;

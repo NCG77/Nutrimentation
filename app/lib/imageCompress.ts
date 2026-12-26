@@ -1,11 +1,12 @@
 /**
- * Compresses an uploaded/captured image on a canvas to max 1280px JPEG (< ~1 MB)
- * so label OCR uploads stay fast on Indian mobile networks and within API limits.
+ * Compresses an uploaded/captured image on a canvas to max 1024px JPEG (~100–350 KB)
+ * so label OCR uploads stay fast on slow mall/mobile networks and use minimal RAM
+ * on older phones. Releases canvas backing store immediately after export.
  */
 export async function compressImageForOcr(
   file: File,
-  maxDimension = 1280,
-  quality = 0.8
+  maxDimension = 1024,
+  quality = 0.72
 ): Promise<{ mimeType: "image/jpeg"; base64Data: string; previewUrl: string }> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -43,6 +44,11 @@ export async function compressImageForOcr(
 
   const compressedUrl = canvas.toDataURL("image/jpeg", quality);
   const base64Data = compressedUrl.split(",")[1] || "";
+
+  // Free backing memory promptly on low-RAM devices
+  canvas.width = 0;
+  canvas.height = 0;
+  img.src = "";
 
   return {
     mimeType: "image/jpeg",
