@@ -19,8 +19,10 @@ export default function PrivacyPage() {
             <h2 className="text-xl font-bold">1. What we collect</h2>
             <p>
               We store your email/display name (for login), your chosen food profiles (goals,
-              allergies, optional short notes), active device session labels (so you can sign out
-              other devices), and your saved scan history.
+              allergies, optional short notes), and active device session labels (so you can sign
+              out other devices). Your scan history stays <strong>only on your device</strong> in
+              local browser storage and automatically deletes after 30 days to keep storage fast
+              and minimal.
             </p>
           </section>
           <section className="space-y-2">
