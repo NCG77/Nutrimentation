@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Camera, CheckCircle2, Edit3, Sparkles, Upload, AlertTriangle } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/app/lib/apiClient";
+import { getByokHeaders } from "@/app/lib/byokStorage";
 import { compressImageForOcr } from "@/app/lib/imageCompress";
 import { LabelOcrResult, ProductRecord } from "@/app/lib/types";
 import { MascotBadge } from "./ui/MascotBadge";
@@ -83,6 +84,7 @@ export function LabelOcrFlow({
         "/api/scan-label",
         {
           method: "POST",
+          headers: getByokHeaders("vision"),
           body: JSON.stringify({ barcode: /^\d{8,14}$/.test(barcode) ? barcode : undefined, images }),
         }
       );
@@ -276,7 +278,7 @@ export function LabelOcrFlow({
               className="btn-tactile btn-emerald flex-1"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
-              {loading ? "Reading label…" : "Read Label with AI"}
+              {loading ? "Reading label…" : "Read Label Photo"}
             </button>
             <button
               type="button"

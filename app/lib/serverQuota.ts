@@ -8,14 +8,16 @@ import { PlanId, UserUsage } from "./types";
 
 export class QuotaError extends Error {
   status = 402;
-  resource: "ai" | "ocr";
+  resource: "ai" | "ocr" | "byok";
   limit: number;
   used: number;
-  constructor(resource: "ai" | "ocr", used: number, limit: number) {
+  constructor(resource: "ai" | "ocr" | "byok", used: number, limit: number) {
     super(
-      resource === "ai"
-        ? `Monthly AI story limit reached (${used}/${limit}). Upgrade to Care+ (₹49/mo) for more!`
-        : `Monthly label snap limit reached (${used}/${limit}). Upgrade or grab a ₹29 snap pack!`
+      resource === "byok"
+        ? `You reached ${limit} free own-key scans this month (${used}/${limit}). Upgrade to Care+ (₹49/mo) to unlock more!`
+        : resource === "ai"
+          ? `Monthly smart story limit reached (${used}/${limit}). Upgrade to Care+ (₹49/mo) for 300/mo!`
+          : `Monthly label photo limit reached (${used}/${limit}). Upgrade or grab 30 snaps for ₹29!`
     );
     this.resource = resource;
     this.used = used;
@@ -26,13 +28,13 @@ export class QuotaError extends Error {
 export class ConsentError extends Error {
   status = 403;
   constructor() {
-    super("AI processing consent is turned off in your Profile settings.");
+    super("Personalized story consent is turned off in your Profile settings.");
   }
 }
 
 export async function consumeQuota(
   uid: string,
-  resource: "ai" | "ocr",
+  resource: "ai" | "ocr" | "byok",
   opts: { requireAiConsent?: boolean } = {}
 ): Promise<{ plan: PlanId; remaining: number; usedCredit: boolean }> {
   const db = getAdminDb();
@@ -62,12 +64,14 @@ export async function consumeQuota(
             aiSummaries: Number(data.usage.aiSummaries ?? 0),
             ocrScans: Number(data.usage.ocrScans ?? 0),
             extraOcrCredits: Number(data.usage.extraOcrCredits ?? 0),
+            byokScans: Number(data.usage.byokScans ?? 0),
           }
         : {
             monthKey,
             aiSummaries: 0,
             ocrScans: 0,
             extraOcrCredits: Number(data?.usage?.extraOcrCredits ?? 0),
+            byokScans: 0,
           };
 
     const decision = evaluateQuotaDecision(activePlan, existingUsage, resource, monthKey);
@@ -76,7 +80,9 @@ export async function consumeQuota(
     }
 
     const updatedUsage: UserUsage = { ...existingUsage };
-    if (resource === "ai") {
+    if (resource === "byok") {
+      updatedUsage.byokScans = (updatedUsage.byokScans ?? 0) + 1;
+    } else if (resource === "ai") {
       updatedUsage.aiSummaries += 1;
     } else if (decision.useExtraCredit) {
       updatedUsage.extraOcrCredits = Math.max(0, updatedUsage.extraOcrCredits - 1);
@@ -107,34 +113,4 @@ export async function consumeQuota(
       usedCredit: decision.useExtraCredit,
     };
   });
-}
-
-export async function getUserEntitlementSnapshot(uid: string): Promise<{
-  plan: PlanId;
-  usage: UserUsage;
-}> {
-  const db = getAdminDb();
-  const monthKey = currentMonthKey();
-  const defaultUsage: UserUsage = {
-    monthKey,
-    aiSummaries: 0,
-    ocrScans: 0,
-    extraOcrCredits: 0,
-  };
-  if (!db) return { plan: "free", usage: defaultUsage };
-
-  const snap = await db.collection("users").doc(uid).get();
-  if (!snap.exists) return { plan: "free", usage: defaultUsage };
-  const data = snap.data();
-  const plan = resolveActivePlan(data?.plan as PlanId | undefined, data?.planExpiresAt ?? null);
-  const usage: UserUsage =
-    data?.usage && data.usage.monthKey === monthKey
-      ? {
-          monthKey,
-          aiSummaries: Number(data.usage.aiSummaries ?? 0),
-          ocrScans: Number(data.usage.ocrScans ?? 0),
-          extraOcrCredits: Number(data.usage.extraOcrCredits ?? 0),
-        }
-      : { ...defaultUsage, extraOcrCredits: Number(data?.usage?.extraOcrCredits ?? 0) };
-  return { plan, usage };
 }

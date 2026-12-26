@@ -24,16 +24,17 @@ export default function TermsPage() {
             <h2 className="text-xl font-bold">Verify Physical Labels</h2>
             <p>
               Packaged food recipes change frequently, and crowd-sourced databases (Open Food Facts)
-              or OCR label reads can contain mistakes. Always verify ingredients and allergen
+              or label photo reads can contain mistakes. Always verify ingredients and allergen
               declarations directly on the physical packet before eating.
             </p>
           </section>
           <section className="space-y-2">
-            <h2 className="text-xl font-bold">Subscriptions & Refunds</h2>
+            <h2 className="text-xl font-bold">Subscriptions, Own-Key Limits & Packs</h2>
             <p>
-              Core barcode scanning and allergen STOP alerts stay free. Optional Care+ (₹49/mo),
-              Family Shield (₹99/mo), and ₹29 OCR snap packs are billed in INR via Razorpay. OCR
-              credit packs never expire.
+              Core barcode checks and allergen STOP alerts stay free. Bringing your own key allows
+              up to 100 free scans per month on the Free plan. Optional Care+ (₹49/mo), Family
+              Shield (₹99/mo), and ₹29 label photo packs (30 reads) are billed in INR via Razorpay.
+              Top-up photo packs never expire.
             </p>
           </section>
           <Link href="/" className="btn-tactile btn-white inline-flex text-sm mt-2">

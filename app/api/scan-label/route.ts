@@ -1,15 +1,21 @@
-import { GoogleGenAI } from "@google/genai";
 import { AuthError, jsonError, requireAuth } from "@/app/lib/serverAuth";
 import { checkRateLimit, RateLimitError } from "@/app/lib/rateLimit";
 import { consumeQuota, QuotaError } from "@/app/lib/serverQuota";
+import {
+  buildByokSlot,
+  buildVisionProviderSlots,
+  callVisionSlot,
+  executeWithFallback,
+  extractByokFromRequest,
+} from "@/app/lib/smartEngine";
 import { parseNutritionNumber } from "@/app/lib/units";
 import { labelOcrRequestSchema } from "@/app/lib/validation";
 import { LabelOcrResult } from "@/app/lib/types";
 
-const OCR_SYSTEM_PROMPT = `You extract nutrition facts and ingredients from Indian packaged food label photos.
+const LABEL_READ_PROMPT = `You extract nutrition facts and ingredients from Indian packaged food label photos.
 STRICT HONESTY RULE:
 - Read ONLY what is clearly printed in the image(s).
-- If any number, word, or unit is blurry, cropped, or not visible, return null — NEVER guess or hallucinate.
+- If any number, word, or unit is blurry, cropped, or not visible, return null — NEVER guess or invent values.
 - Convert per-serving values only if a per-100g column is missing, AND add a note saying so.
 - Convert salt (g) to sodium (mg) using sodium_mg = salt_g * 400 if sodium is absent, and note it.
 - Convert sodium (g) to sodium (mg) using * 1000.
@@ -41,7 +47,7 @@ STRICT HONESTY RULE:
 export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
-    await checkRateLimit(`ocr:${user.uid}`, 6, 60_000);
+    await checkRateLimit(`label:${user.uid}`, 8, 60_000);
 
     const body = await req.json().catch(() => null);
     const parsed = labelOcrRequestSchema.safeParse(body);
@@ -49,58 +55,32 @@ export async function POST(req: Request) {
       return jsonError(parsed.error.issues[0]?.message || "Invalid label photo payload.", 400);
     }
 
-    const geminiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!geminiKey) {
-      return jsonError("Label OCR service is not configured on the server yet.", 503);
+    const byok = extractByokFromRequest(req);
+    const useByok = Boolean(byok && (byok.kind === "vision" || byok.kind === "universal"));
+    const slots = useByok ? [buildByokSlot(byok!, "vision")] : buildVisionProviderSlots();
+
+    if (slots.length === 0) {
+      return jsonError("Label photo reader is temporarily unavailable. Try manual entry!", 503);
     }
 
-    // Consume quota atomically before invoking Vision model.
-    const quota = await consumeQuota(user.uid, "ocr");
+    // Consume BYOK cap (100/mo free) OR standard label-photo quota atomically
+    const quota = await consumeQuota(user.uid, useByok ? "byok" : "ocr");
 
-    const ai = new GoogleGenAI({ apiKey: geminiKey });
+    const { result: rawText } = await executeWithFallback(
+      slots,
+      (slot) => callVisionSlot(slot, LABEL_READ_PROMPT, parsed.data.images),
+      { allowRetry: !useByok }
+    );
 
-    const imageParts = parsed.data.images.map((img) => ({
-      inlineData: {
-        mimeType: img.mimeType,
-        data: img.base64Data,
-      },
-    }));
-
-    const runExtract = async (model: string) => {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: OCR_SYSTEM_PROMPT }, ...imageParts],
-          },
-        ],
-        config: {
-          responseMimeType: "application/json",
-          temperature: 0.1,
-        },
-      });
-      const text = response.text || "{}";
-      return JSON.parse(text) as Record<string, unknown>;
-    };
-
-    let raw = await runExtract("gemini-2.5-flash-lite");
-
-    // Retry once on stronger Vision model if key nutrients came back null/low-confidence
-    const lowConf =
-      raw.kcal === null &&
-      raw.sugarsG === null &&
-      raw.sodiumMg === null &&
-      !raw.ingredientsText;
-    if (lowConf) {
-      raw = await runExtract("gemini-2.5-flash");
-    }
+    const raw = JSON.parse(rawText) as Record<string, unknown>;
 
     const result: LabelOcrResult = {
       productName: typeof raw.productName === "string" ? raw.productName.trim().slice(0, 160) : null,
       brand: typeof raw.brand === "string" ? raw.brand.trim().slice(0, 120) : null,
-      ingredientsText: typeof raw.ingredientsText === "string" ? raw.ingredientsText.trim().slice(0, 4000) : null,
-      allergensText: typeof raw.allergensText === "string" ? raw.allergensText.trim().slice(0, 500) : null,
+      ingredientsText:
+        typeof raw.ingredientsText === "string" ? raw.ingredientsText.trim().slice(0, 4000) : null,
+      allergensText:
+        typeof raw.allergensText === "string" ? raw.allergensText.trim().slice(0, 500) : null,
       nutriments: {
         kcal: parseNutritionNumber(raw.kcal),
         fatG: parseNutritionNumber(raw.fatG),
@@ -126,7 +106,7 @@ export async function POST(req: Request) {
     return Response.json({
       success: true,
       extracted: result,
-      remainingOcrScans: quota.remaining,
+      remainingLabelReads: quota.remaining,
     });
   } catch (err) {
     if (err instanceof AuthError) return jsonError(err.message, err.status);
@@ -134,7 +114,12 @@ export async function POST(req: Request) {
       return jsonError(err.message, err.status, { code: "QUOTA_EXCEEDED", resource: err.resource });
     }
     if (err instanceof RateLimitError) return jsonError(err.message, err.status);
-    console.error("[POST /api/scan-label]", err);
-    return jsonError("Could not read label photo. Try a brighter, closer shot or manual entry.", 500);
+    console.error("[POST /api/scan-label]", err instanceof Error ? err.message : "unknown");
+    return jsonError(
+      err instanceof Error && "status" in err && (err.status === 401 || err.status === 403)
+        ? err.message
+        : "Could not read label photo. Try a brighter, closer shot or type details below!",
+      500
+    );
   }
 }

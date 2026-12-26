@@ -1,6 +1,6 @@
 import { cert, getApps, initializeApp, App } from "firebase-admin/app";
-import { getAuth, Auth } from "firebase-admin/auth";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
+import type { Auth } from "firebase-admin/auth";
 
 let adminApp: App | null = null;
 
@@ -9,6 +9,14 @@ export function isFirebaseAdminConfigured(): boolean {
     process.env.FIREBASE_PROJECT_ID &&
       process.env.FIREBASE_CLIENT_EMAIL &&
       process.env.FIREBASE_PRIVATE_KEY
+  );
+}
+
+export function getAdminProjectId(): string | null {
+  return (
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ||
+    null
   );
 }
 
@@ -32,9 +40,15 @@ export function getAdminApp(): App | null {
   return adminApp;
 }
 
-export function getAdminAuth(): Auth | null {
+/**
+ * Lazy dynamic import avoids loading `firebase-admin/auth` (and its transitive
+ * `jwks-rsa`/`jose` chain) on hot API routes. Used only for delete/revocation.
+ */
+export async function getAdminAuth(): Promise<Auth | null> {
   const app = getAdminApp();
-  return app ? getAuth(app) : null;
+  if (!app) return null;
+  const { getAuth } = await import("firebase-admin/auth");
+  return getAuth(app);
 }
 
 export function getAdminDb(): Firestore | null {

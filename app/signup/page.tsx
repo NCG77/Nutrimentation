@@ -13,6 +13,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { signUp, signInWithGoogle } = useAuth();
@@ -34,7 +35,7 @@ export default function SignupPage() {
 
     setLoading(true);
     try {
-      await signUp(email, password);
+      await signUp(email, password, keepSignedIn);
       router.push("/scan");
     } catch (err) {
       setError(getAuthErrorMessage(err));
@@ -47,7 +48,7 @@ export default function SignupPage() {
     setError("");
     setLoading(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(keepSignedIn);
       router.push("/scan");
     } catch (err) {
       setError(getAuthErrorMessage(err));
@@ -63,7 +64,7 @@ export default function SignupPage() {
         <section className="tactile-card bg-white p-6 sm:p-7 animate-pop-in space-y-5">
           <div className="text-center">
             <div className="flex justify-center mb-3">
-              <MascotBadge mood="detective" size={76} decorative />
+              <MascotBadge mood="detective" size={76} className="animate-float-soft" decorative />
             </div>
             <h1 className="text-3xl font-bold text-ink">Save Your Food Shield</h1>
             <p className="text-sm font-semibold text-muted mt-1">
@@ -131,6 +132,16 @@ export default function SignupPage() {
                 required
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm font-bold text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={keepSignedIn}
+                onChange={(e) => setKeepSignedIn(e.target.checked)}
+                className="w-4 h-4 accent-[#059669]"
+              />
+              <span>Keep me signed in on this device</span>
+            </label>
 
             <button type="submit" disabled={loading} className="btn-tactile btn-emerald w-full text-lg">
               {loading ? "Creating account…" : "Create Free Account"}

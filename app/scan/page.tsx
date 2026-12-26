@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import { apiFetch, ApiClientError } from "@/app/lib/apiClient";
+import { getByokHeaders } from "@/app/lib/byokStorage";
 import { evaluateQuotaDecision, resolveActivePlan } from "@/app/lib/entitlements";
 import { loadOnboardingDraft } from "@/app/lib/onboardingDraft";
 import { scoreProduct } from "@/app/lib/scoring";
@@ -58,7 +59,7 @@ export default function ScanPage() {
   }, [loading, user, router]);
 
   const activePlan = resolveActivePlan(account?.plan, account?.planExpiresAt);
-  const aiQuota = evaluateQuotaDecision(activePlan, account?.usage, "ai");
+  const storyQuota = evaluateQuotaDecision(activePlan, account?.usage, "ai");
 
   const score = useMemo(
     () => (product ? scoreProduct(product, activeProfile) : null),
@@ -96,7 +97,7 @@ export default function ScanPage() {
     async (targetProduct: ProductRecord) => {
       if (!activeProfile) return;
       if (account?.consent?.aiProcessing === false) {
-        setAiNotice("AI summaries are off in your DPDP Privacy settings. Showing instant rule check!");
+        setAiNotice("Smart stories are off in your DPDP Privacy settings. Showing instant rule check!");
         return;
       }
 
@@ -128,18 +129,19 @@ export default function ScanPage() {
         };
         const res = await apiFetch<{ success: boolean; summary: AISummary }>("/api/summarize", {
           method: "POST",
+          headers: getByokHeaders("text"),
           body: JSON.stringify(body),
         });
         setAiSummary(res.summary);
         refreshAccount();
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 402) {
-          setAiNotice("Monthly AI story limit reached! Upgrade to Care+ (₹49/mo) for more.");
+          setAiNotice("Monthly smart story limit reached! Upgrade to Care+ (₹49/mo) for more.");
           setUpgradeModalOpen(true);
         } else if (err instanceof ApiClientError && err.code === "NO_CONSENT") {
-          setAiNotice("Enable AI Story Consent in Profile anytime for custom stories.");
+          setAiNotice("Enable Smart Story Consent in Profile anytime for custom stories.");
         } else {
-          setAiNotice("AI storyteller is taking a quick nap — showing instant rule-based check!");
+          setAiNotice("NutriBuddy storyteller is taking a quick nap — showing instant rule check!");
         }
       } finally {
         setAiLoading(false);
@@ -243,7 +245,7 @@ export default function ScanPage() {
             className="text-xs font-extrabold px-3 py-1.5 rounded-full bg-[#f5f3ff] border-2 border-ink text-[#6d28d9] inline-flex items-center gap-1"
           >
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            {aiQuota.remaining} AI left
+            {storyQuota.remaining} stories left
           </Link>
         }
       />
@@ -394,7 +396,7 @@ export default function ScanPage() {
                       className="btn-tactile btn-sky w-full text-sm"
                     >
                       <Sparkles className="w-4 h-4" aria-hidden="true" />
-                      Snap Back Label (OCR)
+                      Snap Back Label
                     </button>
                   </div>
                 </div>
@@ -452,7 +454,7 @@ export default function ScanPage() {
           </div>
           <p className="text-sm font-bold text-ink">
             All barcode checks & allergy STOP alerts stay <strong>free forever</strong>. Upgrade to
-            <strong> Care+ at just ₹49/month</strong> for 100 AI snack stories & 20 label snaps!
+            <strong> Care+ at just ₹49/month</strong> for 300 smart snack stories & 60 label photo reads!
           </p>
           <div className="flex flex-col gap-2">
             <Link

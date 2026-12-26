@@ -5,18 +5,20 @@ export async function POST(req: Request) {
   try {
     const user = await requireAuth(req);
     const db = getAdminDb();
-    const adminAuth = getAdminAuth();
+    const adminAuth = await getAdminAuth();
     if (!db || !adminAuth) return jsonError("Server account service unavailable.", 503);
 
     const userRef = db.collection("users").doc(user.uid);
-    const [profilesSnap, scansSnap] = await Promise.all([
+    const [profilesSnap, scansSnap, sessionsSnap] = await Promise.all([
       userRef.collection("profiles").get(),
       userRef.collection("scans").get(),
+      userRef.collection("sessions").get(),
     ]);
 
     const batch = db.batch();
     profilesSnap.docs.forEach((d) => batch.delete(d.ref));
     scansSnap.docs.forEach((d) => batch.delete(d.ref));
+    sessionsSnap.docs.forEach((d) => batch.delete(d.ref));
     batch.delete(userRef);
     await batch.commit();
 

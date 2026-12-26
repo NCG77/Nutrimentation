@@ -17,6 +17,7 @@ import { getCuratedSwaps } from "@/app/lib/sampleProduct";
 import { MascotBadge } from "./ui/MascotBadge";
 import { AllergenStopBanner, DisclaimerBanner, VerdictPill } from "./ui/Guardrails";
 import { StoryMeters } from "./ui/StoryMeters";
+import { ScoreDial } from "./ui/ScoreDial";
 
 interface ProductVerdictCardProps {
   product: ProductRecord;
@@ -51,13 +52,6 @@ export function ProductVerdictCard({
   const isKid = profile?.type === "kid" || profile?.dietTypes?.includes("kid-safe");
   const curatedSwaps = getCuratedSwaps(product.category, product.name);
 
-  const dialBg =
-    score.tag === "GREEN"
-      ? "bg-[#059669] text-white"
-      : score.tag === "YELLOW"
-        ? "bg-[#fbbf24] text-[#18181b]"
-        : "bg-[#dc2626] text-white";
-
   const handleShare = async () => {
     const text = `${product.name} (${product.brand}) scored ${score.score}/100 on Nutrimentation — ${score.verdictLabel}!${
       score.sugarTeaspoons !== null ? ` Sugar: ~${score.sugarTeaspoons} tsp/100g.` : ""
@@ -81,10 +75,29 @@ export function ProductVerdictCard({
       <AllergenStopBanner matches={score.allergenMatches} />
 
       {/* Hero Verdict Card */}
-      <section className="tactile-card p-5 bg-white">
+      <section className="tactile-card p-5 bg-white relative overflow-hidden">
+        {score.tag === "GREEN" && (
+          <div className="confetti-burst" aria-hidden="true">
+            <span className="confetti-dot" style={{ left: "16%", background: "#059669" }} />
+            <span className="confetti-dot" style={{ left: "36%", background: "#fbbf24" }} />
+            <span className="confetti-dot" style={{ left: "64%", background: "#2563eb" }} />
+            <span className="confetti-dot" style={{ left: "84%", background: "#f97316" }} />
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
-            <MascotBadge mood={score.mascotMood} size={64} className="shrink-0" />
+            <MascotBadge
+              mood={score.mascotMood}
+              size={64}
+              className={`shrink-0 ${
+                score.tag === "GREEN"
+                  ? "animate-happy-hop"
+                  : score.mascotMood === "thinking"
+                    ? "animate-wiggle-soft"
+                    : ""
+              }`}
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <VerdictPill tag={score.tag} label={score.verdictLabel} />
@@ -101,13 +114,7 @@ export function ProductVerdictCard({
             </div>
           </div>
 
-          <div
-            className={`w-20 h-20 rounded-[22px] border-[3px] border-ink border-b-[6px] flex flex-col items-center justify-center shrink-0 ${dialBg}`}
-            aria-label={`Nutrition score ${score.score} out of 100`}
-          >
-            <span className="font-display text-3xl font-bold leading-none">{score.score}</span>
-            <span className="text-[11px] font-extrabold uppercase opacity-90">/ 100</span>
-          </div>
+          <ScoreDial score={score.score} tag={score.tag} size={82} />
         </div>
 
         <p className="mt-4 text-base font-bold text-ink bg-[#fffdf7] border-2 border-[#e4e4e7] rounded-2xl p-3.5 leading-snug">
@@ -146,7 +153,7 @@ export function ProductVerdictCard({
       {/* Playful Sugar Spoon & Salt Check Meters */}
       <StoryMeters nutriments={product.nutriments} isKid={Boolean(isKid)} />
 
-      {/* Single-Pass Grounded AI Story Card (with honest fallback) */}
+      {/* Smart NutriBuddy Story Card (with instant rule-based fallback) */}
       <section className="tactile-card p-5 bg-[#f5f3ff]">
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2">
@@ -156,17 +163,23 @@ export function ProductVerdictCard({
             </h3>
           </div>
           <span className="text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full border-2 border-ink bg-white text-ink">
-            {aiSummary ? (aiSummary.cached ? "AI Cached" : "AI Story") : "Instant Rule Check"}
+            {aiSummary
+              ? aiSummary.usedOwnKey
+                ? "Own-Key Story"
+                : aiSummary.cached
+                  ? "Saved Story"
+                  : "Smart Story"
+              : "Instant Rule Check"}
           </span>
         </div>
 
         {aiLoading ? (
           <div className="space-y-2 py-2" role="status" aria-label="Writing your snack story">
-            <div className="h-4 rounded-lg bg-[#ddd6fe] w-5/6" />
-            <div className="h-4 rounded-lg bg-[#ddd6fe] w-2/3" />
+            <div className="h-4 rounded-lg shimmer-bar w-5/6" />
+            <div className="h-4 rounded-lg shimmer-bar w-2/3" />
           </div>
         ) : aiSummary ? (
-          <div className="space-y-3 text-sm font-semibold text-ink">
+          <div className="space-y-3 text-sm font-semibold text-ink animate-pop-in">
             <p className="leading-relaxed">{aiSummary.story_summary}</p>
             {aiSummary.why_it_matters.length > 0 && (
               <div className="rounded-xl bg-white border-2 border-ink p-3">
@@ -201,7 +214,7 @@ export function ProductVerdictCard({
                 className="btn-tactile btn-sky text-sm w-full sm:w-auto"
               >
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
-                Ask NutriBuddy AI for Personalized Story
+                Get NutriBuddy Story
               </button>
             )}
           </div>
@@ -301,7 +314,7 @@ export function ProductVerdictCard({
         </button>
 
         {showFullNutrition && (
-          <div className="px-5 pb-5 space-y-4 border-t-2 border-[#e4e4e7] pt-4">
+          <div className="px-5 pb-5 space-y-4 border-t-2 border-[#e4e4e7] pt-4 animate-pop-in">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <caption className="visually-hidden">Nutrition values per 100 grams</caption>

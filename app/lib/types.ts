@@ -23,6 +23,8 @@ export type AllergenId =
 
 export type PlanId = "free" | "care_plus" | "family_shield" | "pro";
 
+export type ByokKeyType = "text" | "vision" | "universal";
+
 export type ProductSource =
   | "open-food-facts"
   | "label-ocr-verified"
@@ -86,6 +88,15 @@ export interface UserUsage {
   aiSummaries: number;
   ocrScans: number;
   extraOcrCredits: number;
+  byokScans?: number;
+}
+
+export interface SessionRecord {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastSeenAt: string;
+  revoked: boolean;
 }
 
 export interface UserAccount {
@@ -141,7 +152,7 @@ export interface AISummary {
   swap_tip: string;
   confidence_note: string;
   cached?: boolean;
-  model?: string;
+  usedOwnKey?: boolean;
 }
 
 export interface OnboardingDraft {

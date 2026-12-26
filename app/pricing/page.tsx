@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
-import { Check, Sparkles, Camera } from "lucide-react";
+import { Check, Sparkles, Camera, KeyRound } from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import { apiFetch } from "@/app/lib/apiClient";
 import { BillingSku, PLANS, resolveActivePlan } from "@/app/lib/entitlements";
@@ -88,7 +88,7 @@ export default function PricingPage() {
       <BrandHeader
         rightSlot={
           !user ? (
-            <Link href="/login" className="btn-tactile btn-white text-xs !min-h-[40px] px-3">
+            <Link href="/login" className="btn-tactile btn-white text-xs !min-h-[44px] px-3">
               Log In
             </Link>
           ) : undefined
@@ -96,12 +96,12 @@ export default function PricingPage() {
       />
 
       <main id="main-content" className="flex-1 w-full max-w-2xl mx-auto px-4 pt-3 space-y-5">
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-2 animate-stagger-1">
           <h1 className="text-3xl sm:text-4xl font-bold text-ink">
             Simple, Pocket-Friendly Plans
           </h1>
           <p className="text-sm sm:text-base font-semibold text-muted">
-            Barcode scans & allergy STOP alerts stay <strong>free forever</strong>. Zero sneaky ads.
+            Barcode checks & allergy STOP alerts stay <strong>free forever</strong>. Zero sneaky ads.
           </p>
 
           <div
@@ -145,7 +145,7 @@ export default function PricingPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 animate-stagger-2">
           {/* Free */}
           <div className="tactile-card bg-white p-5 flex flex-col">
             <h2 className="text-xl font-bold text-ink">{PLANS.free.name}</h2>
@@ -156,9 +156,9 @@ export default function PricingPage() {
             <ul className="space-y-2 text-sm font-semibold text-ink my-4 flex-1">
               <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> Unlimited rule-based scans</li>
               <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> Allergen STOP alerts</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 1 profile</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 5 AI stories / mo</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 2 label OCR snaps / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 30 smart stories / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 10 label photo reads / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" /> 100 own-key scans / mo</li>
             </ul>
             <Link
               href={user ? "/scan" : "/onboarding"}
@@ -186,10 +186,10 @@ export default function PricingPage() {
             </p>
             <ul className="space-y-2 text-sm font-semibold text-ink my-4 flex-1">
               <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> Everything in Free</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> 100 AI snack stories / mo</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> 20 label OCR snaps / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> 300 smart stories / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> 60 label photo reads / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> 500 own-key scans / mo</li>
               <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> Unlimited history & compare</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#047857] shrink-0 mt-0.5" /> Clean shareable verdict card</li>
             </ul>
             <button
               type="button"
@@ -219,10 +219,10 @@ export default function PricingPage() {
             </p>
             <ul className="space-y-2 text-sm font-semibold text-ink my-4 flex-1">
               <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> Up to 5 family profiles</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> 250 AI snack stories / mo</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> 45 label OCR snaps / mo</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> Adult + kid thresholds</li>
-              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> Priority community label review</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> 600 smart stories / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> 120 label photo reads / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> 1,000 own-key scans / mo</li>
+              <li className="flex gap-2"><Check className="w-4 h-4 text-[#2563eb] shrink-0 mt-0.5" /> Priority label review</li>
             </ul>
             <button
               type="button"
@@ -243,16 +243,30 @@ export default function PricingPage() {
           </div>
         </div>
 
-        {/* One-time OCR top-up pack */}
-        <section className="tactile-card bg-[#fffbeb] p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* Own-key callout */}
+        <section className="tactile-card bg-[#eff6ff] p-5 flex items-start gap-3 animate-stagger-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#2563eb] text-white border-2 border-ink flex items-center justify-center shrink-0">
+            <KeyRound className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-ink">Bring Your Own Key — 100 Free/mo</h2>
+            <p className="text-sm font-semibold text-muted mt-0.5">
+              Power users can plug in a personal key inside <strong>Profile</strong> for up to{" "}
+              <strong>100 free scans each month</strong>. Need more? Care+ starts at just ₹49/mo.
+            </p>
+          </div>
+        </section>
+
+        {/* One-time Label Photo top-up pack */}
+        <section className="tactile-card bg-[#fffbeb] p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-stagger-4">
           <div className="flex items-start gap-3">
             <div className="w-11 h-11 rounded-2xl bg-[#fbbf24] border-2 border-ink flex items-center justify-center shrink-0">
               <Camera className="w-5 h-5 text-[#18181b]" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-ink">Just need extra label snaps?</h2>
+              <h2 className="text-lg font-bold text-ink">Just need extra label reads?</h2>
               <p className="text-sm font-semibold text-muted">
-                One-time pack of <strong>15 OCR Label Snaps for ₹29</strong> — credits never expire!
+                One-time pack of <strong>30 Label Photo Reads for ₹29</strong> — credits never expire!
               </p>
             </div>
           </div>
@@ -262,7 +276,7 @@ export default function PricingPage() {
             onClick={() => startCheckout("ocr_pack_15")}
             className="btn-tactile btn-mango shrink-0 w-full sm:w-auto text-sm"
           >
-            {busySku === "ocr_pack_15" ? "Opening…" : "Buy 15 Snaps — ₹29"}
+            {busySku === "ocr_pack_15" ? "Opening…" : "Buy 30 Reads — ₹29"}
           </button>
         </section>
 

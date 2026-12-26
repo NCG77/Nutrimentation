@@ -76,6 +76,7 @@ export async function ensureUserAccountAndFlushDraft(
         aiSummaries: 0,
         ocrScans: 0,
         extraOcrCredits: 0,
+        byokScans: 0,
       },
       createdAt: serverTimestamp(),
     };

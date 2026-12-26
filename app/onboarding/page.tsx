@@ -13,6 +13,7 @@ import { BrandHeader } from "@/app/components/ui/BrandHeader";
 import { MascotBadge } from "@/app/components/ui/MascotBadge";
 import { AllergenStopBanner, DisclaimerBanner, VerdictPill } from "@/app/components/ui/Guardrails";
 import { StoryMeters } from "@/app/components/ui/StoryMeters";
+import { ScoreDial } from "@/app/components/ui/ScoreDial";
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -148,9 +149,9 @@ export default function OnboardingPage() {
                     className="w-5 h-5 mt-0.5 accent-[#059669] shrink-0"
                   />
                   <span className="text-sm font-semibold text-ink leading-snug">
-                    <strong>Optional AI Story Consent (DPDP Act):</strong> Allow sending my chosen
-                    dietary goals (never my name or email) to AI providers to write snack stories.
-                    You can turn this off anytime in Profile.
+                    <strong>Optional Smart Story Consent (DPDP Act):</strong> Allow sending my chosen
+                    dietary goals (never my name or email) to encrypted cloud processing partners to
+                    write snack stories. You can turn this off anytime in Profile.
                   </span>
                 </label>
               </div>
@@ -316,7 +317,7 @@ export default function OnboardingPage() {
 
           {/* STEP 4 */}
           {step === 4 && (
-            <div className="space-y-5">
+            <div className="space-y-5 step-slide-in">
               <div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#f5f3ff] border-2 border-ink text-xs font-extrabold text-[#7c3aed]">
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -342,12 +343,7 @@ export default function OnboardingPage() {
                     <VerdictPill tag={sampleScore.tag} label={sampleScore.verdictLabel} />
                     <h2 className="text-lg font-bold text-ink mt-1">{SAMPLE_SNACK.name}</h2>
                   </div>
-                  <div className="w-16 h-16 rounded-2xl bg-[#dc2626] text-white border-2 border-ink flex flex-col items-center justify-center shrink-0">
-                    <span className="font-display text-2xl font-bold leading-none">
-                      {sampleScore.score}
-                    </span>
-                    <span className="text-[10px] font-extrabold">/100</span>
-                  </div>
+                  <ScoreDial score={sampleScore.score} tag={sampleScore.tag} size={74} />
                 </div>
                 <p className="text-xs font-bold text-muted">{sampleScore.simpleSummary}</p>
                 <StoryMeters

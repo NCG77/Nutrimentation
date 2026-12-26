@@ -3,20 +3,49 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download, LogOut, Plus, Trash2, Check, ShieldAlert } from "lucide-react";
+import {
+  Download,
+  LogOut,
+  Plus,
+  Trash2,
+  Check,
+  ShieldAlert,
+  KeyRound,
+  Smartphone,
+  ChevronDown,
+  ChevronUp,
+} from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import { ALLERGENS, AVATAR_EMOJIS, DIET_GOALS } from "@/app/lib/constants";
-import { PLANS, resolveActivePlan } from "@/app/lib/entitlements";
+import { evaluateQuotaDecision, PLANS, resolveActivePlan } from "@/app/lib/entitlements";
 import { apiFetch } from "@/app/lib/apiClient";
+import { clearByokConfig, loadByokConfig, saveByokConfig } from "@/app/lib/byokStorage";
 import { saveUserProfile, updateAiConsent } from "@/app/lib/userDb";
-import { AllergenId, DietGoalId, UserProfile } from "@/app/lib/types";
+import {
+  AllergenId,
+  ByokKeyType,
+  DietGoalId,
+  SessionRecord,
+  UserProfile,
+} from "@/app/lib/types";
 import { BrandHeader } from "@/app/components/ui/BrandHeader";
 import { BottomNav } from "@/app/components/ui/BottomNav";
 import { ModalDialog } from "@/app/components/ui/ModalDialog";
 
 export default function ProfilePage() {
-  const { user, account, profiles, activeProfile, loading, logout, refreshAccount, switchProfile } =
-    useAuth();
+  const {
+    user,
+    account,
+    profiles,
+    activeProfile,
+    loading,
+    currentSessionId,
+    logout,
+    refreshAccount,
+    switchProfile,
+    listSessions,
+    revokeOtherSessions,
+  } = useAuth();
   const router = useRouter();
 
   const [editing, setEditing] = useState<UserProfile | null>(null);
@@ -24,14 +53,35 @@ export default function ProfilePage() {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // Active Sessions state
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+
+  // BYOK state (browser-only storage; never stored in Firestore)
+  const [byokOpen, setByokOpen] = useState(false);
+  const [byokKey, setByokKey] = useState(() => loadByokConfig()?.key || "");
+  const [byokKind, setByokKind] = useState<ByokKeyType>(() => loadByokConfig()?.kind || "text");
+  const [byokSaveMode, setByokSaveMode] = useState<"device" | "session">(
+    () => loadByokConfig()?.saveMode || "device"
+  );
+  const [byokFeedback, setByokFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingKey, setTestingKey] = useState(false);
+
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!user || !sessionsOpen) return;
+    listSessions().then(setSessions).catch(() => {});
+  }, [user, sessionsOpen, listSessions]);
 
   if (loading || !user) return null;
 
   const activePlanId = resolveActivePlan(account?.plan, account?.planExpiresAt);
   const plan = PLANS[activePlanId];
+  const byokQuota = evaluateQuotaDecision(activePlanId, account?.usage, "byok");
   const canAddMore = profiles.length < plan.maxProfiles;
 
   const openNewProfile = () => {
@@ -65,8 +115,75 @@ export default function ProfilePage() {
     const next = !(account?.consent?.aiProcessing ?? false);
     await updateAiConsent(user.uid, next);
     await refreshAccount();
-    setStatusMsg(next ? "AI snack stories enabled." : "AI processing turned off (rule checks stay on).");
+    setStatusMsg(
+      next
+        ? "Smart snack stories enabled."
+        : "Smart story processing turned off (instant rule checks stay on)."
+    );
     setTimeout(() => setStatusMsg(""), 3000);
+  };
+
+  const handleTestKey = async () => {
+    if (!byokKey.trim()) {
+      setByokFeedback({ ok: false, text: "Paste a key first to test it." });
+      return;
+    }
+    setTestingKey(true);
+    setByokFeedback(null);
+    try {
+      const res = await apiFetch<{ success: boolean; valid: boolean; message: string }>(
+        "/api/byok/verify",
+        {
+          method: "POST",
+          headers: {
+            "X-User-Key": byokKey.trim(),
+            "X-User-Key-Type": byokKind,
+          },
+        }
+      );
+      setByokFeedback({ ok: Boolean(res.valid), text: res.message });
+    } catch (err) {
+      setByokFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : "Could not verify that key.",
+      });
+    } finally {
+      setTestingKey(false);
+    }
+  };
+
+  const handleSaveKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!byokKey.trim()) {
+      setByokFeedback({ ok: false, text: "Enter a key before saving." });
+      return;
+    }
+    saveByokConfig({ key: byokKey.trim(), kind: byokKind, saveMode: byokSaveMode });
+    setByokFeedback({
+      ok: true,
+      text: `Saved on this ${byokSaveMode === "device" ? "device" : "browser session"} only. Never stored on our servers!`,
+    });
+  };
+
+  const handleForgetKey = () => {
+    clearByokConfig();
+    setByokKey("");
+    setByokFeedback({ ok: true, text: "Key cleared from this browser." });
+  };
+
+  const handleRevokeOthers = async () => {
+    setRevoking(true);
+    try {
+      await revokeOtherSessions();
+      const updated = await listSessions();
+      setSessions(updated);
+      setStatusMsg("All other devices were signed out.");
+      setTimeout(() => setStatusMsg(""), 3000);
+    } catch {
+      setStatusMsg("Could not sign out other devices right now.");
+    } finally {
+      setRevoking(false);
+    }
   };
 
   const handleExport = async () => {
@@ -110,7 +227,7 @@ export default function ProfilePage() {
         </div>
 
         {statusMsg && (
-          <div role="status" className="rounded-2xl border-2 border-[#059669] bg-[#ecfdf5] px-4 py-2.5 text-sm font-bold text-[#065f46]">
+          <div role="status" className="rounded-2xl border-2 border-[#059669] bg-[#ecfdf5] px-4 py-2.5 text-sm font-bold text-[#065f46] animate-pop-in">
             {statusMsg}
           </div>
         )}
@@ -125,7 +242,7 @@ export default function ProfilePage() {
               <button
                 type="button"
                 onClick={openNewProfile}
-                className="btn-tactile btn-emerald text-xs !min-h-[40px] px-3"
+                className="btn-tactile btn-emerald text-xs !min-h-[44px] px-3"
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 Add Profile
@@ -165,7 +282,7 @@ export default function ProfilePage() {
                   <button
                     type="button"
                     onClick={() => setEditing({ ...p })}
-                    className="btn-tactile btn-white text-xs !min-h-[40px] px-3"
+                    className="btn-tactile btn-white text-xs !min-h-[44px] px-3"
                   >
                     Edit
                   </button>
@@ -175,6 +292,195 @@ export default function ProfilePage() {
           </ul>
         </section>
 
+        {/* Use Your Own Key (BYOK — 100 Free/mo) */}
+        <section className="tactile-card bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setByokOpen((v) => !v)}
+            aria-expanded={byokOpen}
+            className="w-full px-5 py-4 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#f5f2e8]"
+          >
+            <div className="flex items-center gap-2.5">
+              <KeyRound className="w-5 h-5 text-[#2563eb]" aria-hidden="true" />
+              <div>
+                <h2 className="text-lg font-bold text-ink leading-tight">
+                  Use Your Own Key
+                </h2>
+                <p className="text-xs font-semibold text-muted">
+                  {byokQuota.used} / {byokQuota.limit} free own-key scans used this month
+                </p>
+              </div>
+            </div>
+            {byokOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+          </button>
+
+          {byokOpen && (
+            <form onSubmit={handleSaveKey} className="px-5 pb-5 pt-3 border-t-2 border-[#e4e4e7] space-y-3 animate-pop-in">
+              <p className="text-xs font-semibold text-muted leading-relaxed">
+                Stored <strong>only in this browser</strong> (never saved in our database). Up to{" "}
+                <strong>100 free scans/month</strong> on Free; upgrade to Care+ (₹49/mo) after that.
+              </p>
+
+              {byokFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-xl border-2 px-3 py-2 text-xs font-bold ${
+                    byokFeedback.ok
+                      ? "bg-[#ecfdf5] border-[#059669] text-[#065f46]"
+                      : "bg-[#fef2f2] border-[#dc2626] text-[#7f1d1d]"
+                  }`}
+                >
+                  {byokFeedback.text}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="byok-kind" className="block text-xs font-extrabold mb-1">
+                  Key Type
+                </label>
+                <select
+                  id="byok-kind"
+                  className="input-tactile"
+                  value={byokKind}
+                  onChange={(e) => setByokKind(e.target.value as ByokKeyType)}
+                >
+                  <option value="text">Fast Text Key (gsk_…)</option>
+                  <option value="vision">Label Photo Key (AIza…)</option>
+                  <option value="universal">Universal Text + Photo Key (sk-…)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="byok-secret" className="block text-xs font-extrabold mb-1">
+                  Personal API Key
+                </label>
+                <input
+                  id="byok-secret"
+                  type="password"
+                  autoComplete="off"
+                  className="input-tactile"
+                  value={byokKey}
+                  onChange={(e) => setByokKey(e.target.value)}
+                  placeholder="Paste your key here"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-3 text-xs font-bold text-ink">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="byokSaveMode"
+                    checked={byokSaveMode === "device"}
+                    onChange={() => setByokSaveMode("device")}
+                    className="accent-[#059669]"
+                  />
+                  Remember on this device
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="byokSaveMode"
+                    checked={byokSaveMode === "session"}
+                    onChange={() => setByokSaveMode("session")}
+                    className="accent-[#059669]"
+                  />
+                  This tab session only
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className="btn-tactile btn-emerald text-sm !min-h-[44px]">
+                  Save Key
+                </button>
+                <button
+                  type="button"
+                  disabled={testingKey}
+                  onClick={handleTestKey}
+                  className="btn-tactile btn-sky text-sm !min-h-[44px]"
+                >
+                  {testingKey ? "Testing…" : "Test Key"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleForgetKey}
+                  className="btn-tactile btn-white text-sm !min-h-[44px]"
+                >
+                  Forget
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+
+        {/* Active Devices & Sessions */}
+        <section className="tactile-card bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setSessionsOpen((v) => !v)}
+            aria-expanded={sessionsOpen}
+            className="w-full px-5 py-4 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#f5f2e8]"
+          >
+            <div className="flex items-center gap-2.5">
+              <Smartphone className="w-5 h-5 text-[#047857]" aria-hidden="true" />
+              <div>
+                <h2 className="text-lg font-bold text-ink leading-tight">
+                  Active Devices & Sessions
+                </h2>
+                <p className="text-xs font-semibold text-muted">
+                  Review and sign out other browsers anytime
+                </p>
+              </div>
+            </div>
+            {sessionsOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+          </button>
+
+          {sessionsOpen && (
+            <div className="px-5 pb-5 pt-3 border-t-2 border-[#e4e4e7] space-y-3 animate-pop-in">
+              {sessions.length === 0 ? (
+                <p className="text-xs font-semibold text-muted">
+                  Only this browser session is active right now.
+                </p>
+              ) : (
+                <ul className="space-y-2" role="list">
+                  {sessions.map((s) => (
+                    <li
+                      key={s.id}
+                      className="rounded-xl border-2 border-[#d4d0c5] bg-[#fffdf7] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold"
+                    >
+                      <div>
+                        <p className="text-ink">
+                          {s.label}{" "}
+                          {s.id === currentSessionId && (
+                            <span className="text-[#047857]">(This device)</span>
+                          )}
+                        </p>
+                        <p className="text-muted font-semibold">
+                          Last active: {new Date(s.lastSeenAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border border-ink text-[10px] uppercase ${
+                          s.revoked ? "bg-[#fef2f2] text-[#991b1b]" : "bg-[#ecfdf5] text-[#065f46]"
+                        }`}
+                      >
+                        {s.revoked ? "Signed out" : "Active"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                disabled={revoking}
+                onClick={handleRevokeOthers}
+                className="btn-tactile btn-white text-sm w-full !min-h-[44px]"
+              >
+                {revoking ? "Signing out others…" : "Sign Out All Other Devices"}
+              </button>
+            </div>
+          )}
+        </section>
+
         {/* DPDP Privacy & Consent Controls */}
         <section className="tactile-card bg-white p-5 space-y-3">
           <h2 className="text-lg font-bold text-ink">Privacy & DPDP Rights</h2>
@@ -182,7 +488,7 @@ export default function ProfilePage() {
 
           <label className="flex items-start justify-between gap-3 p-3.5 rounded-2xl border-2 border-[#d4d0c5] bg-[#f5f2e8] cursor-pointer">
             <span className="text-sm font-bold text-ink">
-              Allow AI Snack Stories (sends goals only, never name/email)
+              Allow Smart Snack Stories (sends goals only, never name/email)
             </span>
             <input
               type="checkbox"
@@ -213,7 +519,7 @@ export default function ProfilePage() {
           <button
             type="button"
             onClick={() => setDeleteConfirmOpen(true)}
-            className="w-full text-xs font-extrabold text-[#dc2626] underline underline-offset-4 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
+            className="w-full min-h-[44px] text-xs font-extrabold text-[#dc2626] underline underline-offset-4 py-2 inline-flex items-center justify-center gap-1 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             Permanently Delete My Account & Data
@@ -351,8 +657,8 @@ export default function ProfilePage() {
       >
         <div className="space-y-4">
           <p className="text-sm font-bold text-ink">
-            This permanently erases your account, saved family profiles, and scan history under
-            DPDP right-to-erasure. This cannot be undone.
+            This permanently erases your account, saved family profiles, active sessions, and scan
+            history under DPDP right-to-erasure. This cannot be undone.
           </p>
           <div className="flex flex-col gap-2">
             <button

@@ -24,7 +24,7 @@ export function AllergenStopBanner({ matches }: { matches: AllergenMatch[] }) {
   return (
     <div
       role="alert"
-      className="tactile-card !bg-[#fef2f2] !border-[#991b1b] p-4 flex items-start gap-3 animate-pop-in"
+      className="tactile-card !bg-[#fef2f2] !border-[#991b1b] p-4 flex items-start gap-3 animate-pop-in animate-shield-pulse"
     >
       <div className="w-11 h-11 rounded-2xl bg-[#dc2626] text-white border-2 border-ink flex items-center justify-center shrink-0">
         <ShieldAlert className="w-6 h-6" aria-hidden="true" />

@@ -9,6 +9,7 @@ export interface PlanConfig {
   maxProfiles: number;
   monthlyAiSummaries: number;
   monthlyOcrScans: number;
+  monthlyByokScans: number;
   historyLimit: number;
   canCompare: boolean;
   cleanExport: boolean;
@@ -18,13 +19,14 @@ export const PLANS: Record<PlanId, PlanConfig> = {
   free: {
     id: "free",
     name: "Free Explorer",
-    tagline: "Essential snack safety forever free",
+    tagline: "Generous daily checks — safety always free",
     monthlyPriceInr: 0,
     annualPriceInr: 0,
     maxProfiles: 1,
-    monthlyAiSummaries: 5,
-    monthlyOcrScans: 2,
-    historyLimit: 10,
+    monthlyAiSummaries: 30,
+    monthlyOcrScans: 10,
+    monthlyByokScans: 100,
+    historyLimit: 30,
     canCompare: false,
     cleanExport: false,
   },
@@ -35,8 +37,9 @@ export const PLANS: Record<PlanId, PlanConfig> = {
     monthlyPriceInr: 49,
     annualPriceInr: 399,
     maxProfiles: 1,
-    monthlyAiSummaries: 100,
-    monthlyOcrScans: 20,
+    monthlyAiSummaries: 300,
+    monthlyOcrScans: 60,
+    monthlyByokScans: 500,
     historyLimit: 500,
     canCompare: true,
     cleanExport: true,
@@ -48,8 +51,9 @@ export const PLANS: Record<PlanId, PlanConfig> = {
     monthlyPriceInr: 99,
     annualPriceInr: 699,
     maxProfiles: 5,
-    monthlyAiSummaries: 250,
-    monthlyOcrScans: 45,
+    monthlyAiSummaries: 600,
+    monthlyOcrScans: 120,
+    monthlyByokScans: 1000,
     historyLimit: 2000,
     canCompare: true,
     cleanExport: true,
@@ -61,8 +65,9 @@ export const PLANS: Record<PlanId, PlanConfig> = {
     monthlyPriceInr: 499,
     annualPriceInr: 4999,
     maxProfiles: 50,
-    monthlyAiSummaries: 1000,
-    monthlyOcrScans: 150,
+    monthlyAiSummaries: 2000,
+    monthlyOcrScans: 300,
+    monthlyByokScans: 3000,
     historyLimit: 5000,
     canCompare: true,
     cleanExport: true,
@@ -124,11 +129,11 @@ export const BILLING_SKUS: Record<BillingSku["id"], BillingSku> = {
   },
   ocr_pack_15: {
     id: "ocr_pack_15",
-    label: "15 Label OCR Snaps Pack",
+    label: "30 Label Photo Reads Pack",
     amountPaise: 2900,
     amountInr: 29,
     kind: "credits",
-    ocrCredits: 15,
+    ocrCredits: 30,
   },
 };
 
@@ -155,7 +160,7 @@ export function resolveActivePlan(
 export function evaluateQuotaDecision(
   planId: PlanId,
   usage: UserUsage | undefined,
-  resource: "ai" | "ocr",
+  resource: "ai" | "ocr" | "byok",
   monthKey = currentMonthKey()
 ): {
   allowed: boolean;
@@ -167,13 +172,27 @@ export function evaluateQuotaDecision(
   const config = PLANS[planId] ?? PLANS.free;
   const normalizedUsage: UserUsage =
     usage && usage.monthKey === monthKey
-      ? usage
+      ? {
+          monthKey,
+          aiSummaries: usage.aiSummaries ?? 0,
+          ocrScans: usage.ocrScans ?? 0,
+          extraOcrCredits: usage.extraOcrCredits ?? 0,
+          byokScans: usage.byokScans ?? 0,
+        }
       : {
           monthKey,
           aiSummaries: 0,
           ocrScans: 0,
           extraOcrCredits: usage?.extraOcrCredits ?? 0,
+          byokScans: 0,
         };
+
+  if (resource === "byok") {
+    const limit = config.monthlyByokScans;
+    const used = normalizedUsage.byokScans ?? 0;
+    const remaining = Math.max(0, limit - used);
+    return { allowed: used < limit, used, limit, remaining, useExtraCredit: false };
+  }
 
   if (resource === "ai") {
     const limit = config.monthlyAiSummaries;

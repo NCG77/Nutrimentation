@@ -11,6 +11,7 @@ import { MascotBadge } from "@/app/components/ui/MascotBadge";
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { signIn, signInWithGoogle } = useAuth();
@@ -21,7 +22,7 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      await signIn(email, password);
+      await signIn(email, password, keepSignedIn);
       router.push("/scan");
     } catch (err) {
       setError(getAuthErrorMessage(err));
@@ -34,7 +35,7 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(keepSignedIn);
       router.push("/scan");
     } catch (err) {
       setError(getAuthErrorMessage(err));
@@ -50,7 +51,7 @@ export default function LoginPage() {
         <section className="tactile-card bg-white p-6 sm:p-7 animate-pop-in space-y-5">
           <div className="text-center">
             <div className="flex justify-center mb-3">
-              <MascotBadge mood="happy" size={76} decorative />
+              <MascotBadge mood="happy" size={76} className="animate-happy-hop" decorative />
             </div>
             <h1 className="text-3xl font-bold text-ink">Welcome Back!</h1>
             <p className="text-sm font-semibold text-muted mt-1">
@@ -96,6 +97,16 @@ export default function LoginPage() {
                 required
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm font-bold text-ink cursor-pointer">
+              <input
+                type="checkbox"
+                checked={keepSignedIn}
+                onChange={(e) => setKeepSignedIn(e.target.checked)}
+                className="w-4 h-4 accent-[#059669]"
+              />
+              <span>Keep me signed in on this device</span>
+            </label>
 
             <button type="submit" disabled={loading} className="btn-tactile btn-emerald w-full text-lg">
               {loading ? "Logging in…" : "Log In & Scan"}
