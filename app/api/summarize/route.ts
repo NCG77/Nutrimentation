@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { AuthError, jsonError, requireAuth } from "@/app/lib/serverAuth";
 import { checkRateLimit, RateLimitError } from "@/app/lib/rateLimit";
-import { ConsentError, consumeQuota, QuotaError } from "@/app/lib/serverQuota";
+import { ConsentError, consumeQuota, QuotaError, refundQuota } from "@/app/lib/serverQuota";
 import { getAdminDb } from "@/app/lib/firebaseAdmin";
 import { lookupProductByBarcode } from "@/app/lib/productLookup";
 import { scoreProduct } from "@/app/lib/scoring";
@@ -11,6 +11,7 @@ import {
   callTextSlot,
   executeWithFallback,
   extractByokFromRequest,
+  extractJsonObject,
 } from "@/app/lib/smartEngine";
 import { summarizeRequestSchema } from "@/app/lib/validation";
 import { AISummary, ProductRecord } from "@/app/lib/types";
@@ -108,8 +109,17 @@ export async function POST(req: Request) {
       }
     }
 
+    const preliminarySlots = byok ? [buildByokSlot(byok, "text")] : buildTextProviderSlots(false);
+    if (preliminarySlots.length === 0) {
+      return jsonError(
+        "Smart stories aren't switched on yet — showing your instant rule check!",
+        503
+      );
+    }
+
     // Consume BYOK cap (100/mo free) OR standard smart-story quota atomically
-    const quota = await consumeQuota(user.uid, byok ? "byok" : "ai", {
+    const resource = byok ? "byok" : "ai";
+    const quota = await consumeQuota(user.uid, resource, {
       requireAiConsent: true,
     });
 
@@ -150,13 +160,18 @@ export async function POST(req: Request) {
       ? [buildByokSlot(byok, "text")]
       : buildTextProviderSlots(quota.plan !== "free");
 
-    const { result: rawText } = await executeWithFallback(
-      slots,
-      (slot) => callTextSlot(slot, systemPrompt, JSON.stringify(safePayload), 450),
-      { allowRetry: !byok }
-    );
-
-    const parsedSummary = JSON.parse(rawText) as Partial<AISummary>;
+    let parsedSummary: Partial<AISummary>;
+    try {
+      const { result: rawText } = await executeWithFallback(
+        slots,
+        (slot) => callTextSlot(slot, systemPrompt, JSON.stringify(safePayload), 900),
+        { allowRetry: !byok }
+      );
+      parsedSummary = JSON.parse(extractJsonObject(rawText)) as Partial<AISummary>;
+    } catch (upstreamErr) {
+      await refundQuota(user.uid, resource, quota.usedCredit);
+      throw upstreamErr;
+    }
 
     const summary: AISummary = {
       verdict_headline: String(parsedSummary.verdict_headline || deterministic.verdictLabel).slice(

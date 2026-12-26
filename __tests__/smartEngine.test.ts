@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  buildByokSlot,
+  buildTextProviderSlots,
+  buildVisionProviderSlots,
   classifyProviderError,
   executeWithFallback,
+  extractJsonObject,
   parseKeyList,
   ProviderSlot,
   resetAllBreakers,
@@ -20,8 +24,52 @@ describe("smartEngine", () => {
     expect(parseKeyList(undefined, "only")).toEqual(["only"]);
   });
 
-  it("classifies 401 as non-transient and 429/503 as transient", () => {
+  it("extracts JSON cleanly from raw, fenced, and prose-wrapped responses", () => {
+    expect(extractJsonObject('{"verdict_headline":"Great pick"}')).toBe('{"verdict_headline":"Great pick"}');
+    expect(extractJsonObject('```json\n{"a":1}\n```')).toBe('{"a":1}');
+    expect(extractJsonObject('Sure! Here is your check:\n{"a":2,"b":"ok"}\nHope it helps.')).toBe('{"a":2,"b":"ok"}');
+    expect(extractJsonObject("")).toBe("{}");
+  });
+
+  it("uses active non-deprecated model defaults for text, vision, and BYOK", () => {
+    const prevGroq = process.env.GROQ_API_KEY;
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevOr = process.env.OPENROUTER_API_KEY;
+    try {
+      process.env.GROQ_API_KEY = "gsk_test_1234567890";
+      process.env.GEMINI_API_KEY = "AIza_test_1234567890";
+      process.env.OPENROUTER_API_KEY = "sk-or-test-1234567890";
+
+      const freeSlots = buildTextProviderSlots(false);
+      expect(freeSlots[0].model).toBe("openai/gpt-oss-20b");
+      expect(freeSlots.some((s) => s.model === "gemini-2.5-flash-lite")).toBe(true);
+      expect(freeSlots.some((s) => s.model === "gemini-3.5-flash-lite")).toBe(true);
+      expect(freeSlots.some((s) => s.model === "openrouter/free")).toBe(true);
+
+      const paidSlots = buildTextProviderSlots(true);
+      expect(paidSlots[0].model).toBe("openai/gpt-oss-120b");
+
+      const visionSlots = buildVisionProviderSlots();
+      expect(visionSlots[0].model).toBe("gemini-2.5-flash-lite");
+      expect(visionSlots[1].model).toBe("gemini-3.5-flash-lite");
+
+      expect(buildByokSlot({ key: "gsk_test_key_123456", kind: "text" }, "text").model).toBe(
+        "openai/gpt-oss-120b"
+      );
+    } finally {
+      if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = prevGroq;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevOr === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = prevOr;
+    }
+  });
+
+  it("classifies 401/404 as non-transient and 429/503 as transient", () => {
     expect(classifyProviderError({ status: 401, message: "Invalid API key" }).transient).toBe(false);
+    expect(classifyProviderError(new Error("model_decommissioned")).status).toBe(404);
+    expect(classifyProviderError(new Error("model_decommissioned")).transient).toBe(false);
     expect(classifyProviderError({ status: 429, message: "Rate limit" }).transient).toBe(true);
     expect(classifyProviderError(new Error("503 unavailable")).status).toBe(500);
   });

@@ -1,12 +1,13 @@
 import { AuthError, jsonError, requireAuth } from "@/app/lib/serverAuth";
 import { checkRateLimit, RateLimitError } from "@/app/lib/rateLimit";
-import { consumeQuota, QuotaError } from "@/app/lib/serverQuota";
+import { consumeQuota, QuotaError, refundQuota } from "@/app/lib/serverQuota";
 import {
   buildByokSlot,
   buildVisionProviderSlots,
   callVisionSlot,
   executeWithFallback,
   extractByokFromRequest,
+  extractJsonObject,
 } from "@/app/lib/smartEngine";
 import { parseNutritionNumber } from "@/app/lib/units";
 import { labelOcrRequestSchema } from "@/app/lib/validation";
@@ -64,15 +65,21 @@ export async function POST(req: Request) {
     }
 
     // Consume BYOK cap (100/mo free) OR standard label-photo quota atomically
-    const quota = await consumeQuota(user.uid, useByok ? "byok" : "ocr");
+    const resource = useByok ? "byok" : "ocr";
+    const quota = await consumeQuota(user.uid, resource);
 
-    const { result: rawText } = await executeWithFallback(
-      slots,
-      (slot) => callVisionSlot(slot, LABEL_READ_PROMPT, parsed.data.images),
-      { allowRetry: !useByok }
-    );
-
-    const raw = JSON.parse(rawText) as Record<string, unknown>;
+    let raw: Record<string, unknown>;
+    try {
+      const { result: rawText } = await executeWithFallback(
+        slots,
+        (slot) => callVisionSlot(slot, LABEL_READ_PROMPT, parsed.data.images),
+        { allowRetry: !useByok }
+      );
+      raw = JSON.parse(extractJsonObject(rawText)) as Record<string, unknown>;
+    } catch (upstreamErr) {
+      await refundQuota(user.uid, resource, quota.usedCredit);
+      throw upstreamErr;
+    }
 
     const result: LabelOcrResult = {
       productName: typeof raw.productName === "string" ? raw.productName.trim().slice(0, 160) : null,

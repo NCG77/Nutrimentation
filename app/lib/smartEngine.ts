@@ -83,11 +83,15 @@ export function classifyProviderError(err: unknown): EngineFailure {
           ? 401
           : /403|forbidden|permission/i.test(msg)
             ? 403
-            : /429|rate limit|quota|resource_exhausted/i.test(msg)
-              ? 429
-              : /timeout|aborted|ECONNRESET|ETIMEDOUT/i.test(msg)
-                ? 504
-                : 500;
+            : /404|model_not_found|model_decommissioned|decommissioned|does not exist/i.test(msg)
+              ? 404
+              : /400|json_validate_failed|bad request/i.test(msg)
+                ? 400
+                : /429|rate limit|quota|resource_exhausted/i.test(msg)
+                  ? 429
+                  : /timeout|aborted|ECONNRESET|ETIMEDOUT/i.test(msg)
+                    ? 504
+                    : 500;
   const transient = status === 429 || status === 502 || status === 503 || status === 504;
   return { status, message: msg, transient };
 }
@@ -97,31 +101,65 @@ async function sleepWithJitter(baseMs = 320): Promise<void> {
   await new Promise((r) => setTimeout(r, delay));
 }
 
+export function extractJsonObject(rawText: string): string {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return "{}";
+
+  // Strip optional markdown code fences (```json ... ``` or ``` ... ```)
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  if (unfenced.startsWith("{") && unfenced.endsWith("}")) {
+    return unfenced;
+  }
+
+  const firstBrace = unfenced.indexOf("{");
+  const lastBrace = unfenced.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return unfenced.slice(firstBrace, lastBrace + 1);
+  }
+  return unfenced;
+}
+
 export function buildTextProviderSlots(preferStrongModel: boolean): ProviderSlot[] {
   const slots: ProviderSlot[] = [];
   const groqKeys = parseKeyList(process.env.GROQ_API_KEYS, process.env.GROQ_API_KEY);
-  const groqModel = preferStrongModel ? "llama-3.3-70b-versatile" : "llama-3.1-8b-instant";
+  const groqModel =
+    (process.env.GROQ_TEXT_MODEL || "").trim() ||
+    (preferStrongModel ? "openai/gpt-oss-120b" : "openai/gpt-oss-20b");
   groqKeys.forEach((apiKey, idx) => {
     slots.push({ id: `text-primary-${idx + 1}`, provider: "groq", apiKey, model: groqModel });
   });
 
   const geminiKeys = parseKeyList(process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY);
+  const geminiModel = (process.env.GEMINI_TEXT_MODEL || "").trim() || "gemini-2.5-flash-lite";
   geminiKeys.forEach((apiKey, idx) => {
     slots.push({
       id: `text-backup-${idx + 1}`,
       provider: "gemini",
       apiKey,
-      model: "gemini-2.5-flash-lite",
+      model: geminiModel,
     });
+    if (geminiModel !== "gemini-3.5-flash-lite") {
+      slots.push({
+        id: `text-backup-v2-${idx + 1}`,
+        provider: "gemini",
+        apiKey,
+        model: "gemini-3.5-flash-lite",
+      });
+    }
   });
 
   const openRouterKeys = parseKeyList(process.env.OPENROUTER_API_KEYS, process.env.OPENROUTER_API_KEY);
+  const openRouterModel = (process.env.OPENROUTER_TEXT_MODEL || "").trim() || "openrouter/free";
   openRouterKeys.forEach((apiKey, idx) => {
     slots.push({
       id: `text-fallback-${idx + 1}`,
       provider: "openrouter",
       apiKey,
-      model: "meta-llama/llama-3.3-70b-instruct:free",
+      model: openRouterModel,
     });
   });
 
@@ -131,28 +169,34 @@ export function buildTextProviderSlots(preferStrongModel: boolean): ProviderSlot
 export function buildVisionProviderSlots(): ProviderSlot[] {
   const slots: ProviderSlot[] = [];
   const geminiKeys = parseKeyList(process.env.GEMINI_API_KEYS, process.env.GEMINI_API_KEY);
+  const geminiVisionModel =
+    (process.env.GEMINI_VISION_MODEL || "").trim() || "gemini-2.5-flash-lite";
   geminiKeys.forEach((apiKey, idx) => {
     slots.push({
       id: `vision-primary-${idx + 1}`,
       provider: "gemini",
       apiKey,
-      model: "gemini-2.5-flash-lite",
+      model: geminiVisionModel,
     });
-    slots.push({
-      id: `vision-hd-${idx + 1}`,
-      provider: "gemini",
-      apiKey,
-      model: "gemini-2.5-flash",
-    });
+    if (geminiVisionModel !== "gemini-3.5-flash-lite") {
+      slots.push({
+        id: `vision-hd-${idx + 1}`,
+        provider: "gemini",
+        apiKey,
+        model: "gemini-3.5-flash-lite",
+      });
+    }
   });
 
   const openRouterKeys = parseKeyList(process.env.OPENROUTER_API_KEYS, process.env.OPENROUTER_API_KEY);
+  const openRouterVisionModel =
+    (process.env.OPENROUTER_VISION_MODEL || "").trim() || "google/gemini-2.5-flash-lite";
   openRouterKeys.forEach((apiKey, idx) => {
     slots.push({
       id: `vision-fallback-${idx + 1}`,
       provider: "openrouter",
       apiKey,
-      model: "google/gemini-2.5-flash-lite",
+      model: openRouterVisionModel,
     });
   });
 
@@ -183,7 +227,7 @@ export function buildByokSlot(
     id: "byok-text",
     provider: "groq",
     apiKey: byok.key,
-    model: "llama-3.3-70b-versatile",
+    model: "openai/gpt-oss-120b",
   };
 }
 
@@ -251,15 +295,17 @@ export async function callTextSlot(
   slot: ProviderSlot,
   systemPrompt: string,
   userContent: string,
-  maxTokens = 450
+  maxTokens = 900
 ): Promise<string> {
   if (slot.provider === "groq") {
     const groq = new Groq({ apiKey: slot.apiKey });
+    const isGptOss = slot.model.startsWith("openai/gpt-oss");
     const completion = await groq.chat.completions.create({
       model: slot.model,
       temperature: 0.25,
-      max_tokens: maxTokens,
+      max_completion_tokens: maxTokens,
       response_format: { type: "json_object" },
+      ...(isGptOss ? { reasoning_effort: "low" as const, include_reasoning: false } : {}),
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userContent },
@@ -279,23 +325,27 @@ export async function callTextSlot(
   }
 
   // OpenRouter / OpenAI-compatible REST fallback
+  const body: Record<string, unknown> = {
+    model: slot.model,
+    temperature: 0.25,
+    max_tokens: maxTokens,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+  };
+  if (slot.model !== "openrouter/free") {
+    body.response_format = { type: "json_object" };
+  }
+
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${slot.apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      model: slot.model,
-      temperature: 0.25,
-      max_tokens: maxTokens,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userContent },
-      ],
-    }),
-    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) {
     const err = new Error(`Fallback HTTP ${res.status}`) as Error & { status: number };

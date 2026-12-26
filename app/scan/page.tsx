@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Camera,
+  Clock,
   FileImage,
   Search,
   Sparkles,
   ArrowLeft,
   ChevronRight,
+  BookOpen,
 } from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import { apiFetch, ApiClientError } from "@/app/lib/apiClient";
@@ -17,15 +19,32 @@ import { getByokHeaders } from "@/app/lib/byokStorage";
 import { evaluateQuotaDecision, resolveActivePlan } from "@/app/lib/entitlements";
 import { loadOnboardingDraft } from "@/app/lib/onboardingDraft";
 import { scoreProduct } from "@/app/lib/scoring";
-import { saveScanToHistory, toggleScanFavorite } from "@/app/lib/userDb";
-import { AISummary, ProductRecord } from "@/app/lib/types";
+import { fetchScanHistory, saveScanToHistory, toggleScanFavorite } from "@/app/lib/userDb";
+import { AISummary, ProductRecord, ScanHistoryItem, UserProfile } from "@/app/lib/types";
 import { BarcodeScanner, decodeBarcodeFromFile } from "@/app/components/BarcodeScanner";
 import { LabelOcrFlow } from "@/app/components/LabelOcrFlow";
 import { ProductVerdictCard } from "@/app/components/ProductVerdictCard";
+import { LabelFactsCarousel } from "@/app/components/home/LabelFactsCarousel";
 import { BrandHeader } from "@/app/components/ui/BrandHeader";
 import { BottomNav } from "@/app/components/ui/BottomNav";
 import { MascotBadge } from "@/app/components/ui/MascotBadge";
 import { ModalDialog } from "@/app/components/ui/ModalDialog";
+
+const DEFAULT_FALLBACK_PROFILE: UserProfile = {
+  id: "primary",
+  name: "Me",
+  avatarEmoji: "🌟",
+  type: "adult",
+  dietTypes: [],
+  allergens: [],
+  customConcerns: "",
+  readingLevel: "simple",
+};
+
+const QUICK_TRY_SNACKS = [
+  { barcode: "8901491101837", emoji: "🥔", label: "Lay's Classic Salted" },
+  { barcode: "8901058851298", emoji: "🍜", label: "Maggi Masala Noodles" },
+];
 
 export default function ScanPage() {
   const { user, account, profiles, activeProfile, loading, switchProfile, refreshAccount } =
@@ -49,6 +68,7 @@ export default function ScanPage() {
   const [savedScanId, setSavedScanId] = useState<string | null>(null);
   const [favorite, setFavorite] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [recentScans, setRecentScans] = useState<ScanHistoryItem[]>([]);
 
   // Strictly gate /scan behind authentication; send new visitors through onboarding first!
   useEffect(() => {
@@ -57,6 +77,21 @@ export default function ScanPage() {
       router.replace(draft ? "/login" : "/onboarding");
     }
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    fetchScanHistory(user.uid, 4)
+      .then((items) => {
+        if (active) setRecentScans(items);
+      })
+      .catch(() => {
+        // Non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const activePlan = resolveActivePlan(account?.plan, account?.planExpiresAt);
   const storyQuota = evaluateQuotaDecision(activePlan, account?.usage, "ai");
@@ -71,7 +106,8 @@ export default function ScanPage() {
       if (!user) return;
       try {
         const sc = scoreProduct(prod, activeProfile);
-        const id = await saveScanToHistory(user.uid, {
+        const scannedAt = new Date().toISOString();
+        const entry = {
           barcode: prod.barcode,
           productName: prod.name,
           brand: prod.brand,
@@ -82,10 +118,15 @@ export default function ScanPage() {
           favorite: false,
           allergenAlert: sc.allergenAlert,
           aiSummarySnapshot: summary,
-          scannedAt: new Date().toISOString(),
-        });
+          scannedAt,
+        };
+        const id = await saveScanToHistory(user.uid, entry);
         setSavedScanId(id);
         setFavorite(false);
+        setRecentScans((prev) => [
+          { ...entry, id },
+          ...prev.filter((item) => item.barcode !== prod.barcode),
+        ].slice(0, 4));
       } catch {
         // Non-blocking
       }
@@ -95,7 +136,7 @@ export default function ScanPage() {
 
   const requestAiSummary = useCallback(
     async (targetProduct: ProductRecord) => {
-      if (!activeProfile) return;
+      const profileForStory = activeProfile ?? DEFAULT_FALLBACK_PROFILE;
       if (account?.consent?.aiProcessing === false) {
         setAiNotice("Smart stories are off in your DPDP Privacy settings. Showing instant rule check!");
         return;
@@ -107,11 +148,11 @@ export default function ScanPage() {
         const body = {
           barcode: targetProduct.barcode,
           profile: {
-            type: activeProfile.type,
-            dietTypes: activeProfile.dietTypes,
-            allergens: activeProfile.allergens,
-            customConcerns: activeProfile.customConcerns,
-            readingLevel: activeProfile.readingLevel,
+            type: profileForStory.type,
+            dietTypes: profileForStory.dietTypes,
+            allergens: profileForStory.allergens,
+            customConcerns: profileForStory.customConcerns,
+            readingLevel: profileForStory.readingLevel,
           },
           ...(targetProduct.source !== "open-food-facts"
             ? {
@@ -140,6 +181,8 @@ export default function ScanPage() {
           setUpgradeModalOpen(true);
         } else if (err instanceof ApiClientError && err.code === "NO_CONSENT") {
           setAiNotice("Enable Smart Story Consent in Profile anytime for custom stories.");
+        } else if (err instanceof ApiClientError && err.message) {
+          setAiNotice(err.message);
         } else {
           setAiNotice("NutriBuddy storyteller is taking a quick nap — showing instant rule check!");
         }
@@ -437,6 +480,147 @@ export default function ScanPage() {
                   {busy ? "Checking…" : "Check"}
                 </button>
               </form>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-xs font-extrabold text-muted">Quick try:</span>
+                {QUICK_TRY_SNACKS.map((snack) => (
+                  <button
+                    key={snack.barcode}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => lookupBarcode(snack.barcode)}
+                    className="min-h-[44px] px-3.5 rounded-full border-2 border-[#d4d0c5] bg-[#fffdf7] hover:bg-[#f5f2e8] hover:border-ink text-xs font-extrabold text-ink inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <span aria-hidden="true">{snack.emoji}</span>
+                    <span>{snack.label}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Recent Checks */}
+            {recentScans.length > 0 && (
+              <section className="tactile-card bg-white p-5 space-y-3 animate-stagger-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-9 h-9 rounded-xl bg-[#eff6ff] border-2 border-ink flex items-center justify-center shrink-0">
+                      <Clock className="w-5 h-5 text-[#1d4ed8]" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-bold text-ink leading-tight">Recent Checks</h2>
+                      <p className="text-xs font-semibold text-muted">
+                        Tap any snack to open its score again
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/history"
+                    className="min-h-[44px] px-2 text-xs font-extrabold text-[#047857] inline-flex items-center gap-0.5 hover:underline shrink-0"
+                  >
+                    See all
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {recentScans.map((item) => {
+                    const pillClass =
+                      item.tag === "GREEN"
+                        ? "bg-[#ecfdf5] border-[#059669] text-[#065f46]"
+                        : item.tag === "RED"
+                          ? "bg-[#fef2f2] border-[#dc2626] text-[#991b1b]"
+                          : "bg-[#fffbeb] border-[#d97706] text-[#92400e]";
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => lookupBarcode(item.barcode)}
+                        className="tactile-card-soft p-3 text-left flex items-center justify-between gap-2.5 hover:bg-[#f5f2e8] cursor-pointer disabled:opacity-50"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-display font-bold text-sm text-ink truncate">
+                            {item.productName}
+                          </p>
+                          <p className="text-xs font-semibold text-muted truncate">
+                            {item.brand}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2.5 py-1 rounded-full border-2 text-xs font-extrabold tabular-nums ${pillClass}`}
+                        >
+                          {item.score}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Label-Smarts Cheat Cards Carousel */}
+            <LabelFactsCarousel />
+
+            {/* Daily Nutrition Quick Guide */}
+            <section className="tactile-card bg-white p-5 space-y-4 animate-stagger-4">
+              <div className="flex items-center gap-2">
+                <span className="w-9 h-9 rounded-xl bg-[#ecfdf5] border-2 border-ink flex items-center justify-center shrink-0">
+                  <BookOpen className="w-5 h-5 text-[#047857]" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-bold text-ink leading-tight">
+                    Daily Nutrition Quick Guide
+                  </h2>
+                  <p className="text-xs font-semibold text-muted">
+                    Easy cheat sheet for reading any Indian snack pack
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="rounded-2xl border-2 border-[#059669] bg-[#ecfdf5] p-3">
+                  <p className="font-display font-bold text-sm text-[#065f46]">72–100 · Awesome</p>
+                  <p className="text-xs font-semibold text-[#064e3b] mt-0.5">
+                    Everyday pick with lower sugar, salt & better ingredients.
+                  </p>
+                </div>
+                <div className="rounded-2xl border-2 border-[#d97706] bg-[#fffbeb] p-3">
+                  <p className="font-display font-bold text-sm text-[#92400e]">45–71 · Sometimes</p>
+                  <p className="text-xs font-semibold text-[#78350f] mt-0.5">
+                    Mixed bag — enjoy in small portions or pair with whole foods.
+                  </p>
+                </div>
+                <div className="rounded-2xl border-2 border-[#dc2626] bg-[#fef2f2] p-3">
+                  <p className="font-display font-bold text-sm text-[#991b1b]">0–44 · Treat Only</p>
+                  <p className="text-xs font-semibold text-[#7f1d1d] mt-0.5">
+                    High sugar, salt, or fats — best saved for occasional treats.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                <div className="rounded-2xl border-2 border-[#d4d0c5] bg-[#fffdf7] p-3">
+                  <p className="text-lg leading-none" aria-hidden="true">🍬</p>
+                  <p className="font-display font-bold text-sm text-ink mt-1.5">4g sugar ≈ 1 tsp</p>
+                  <p className="text-xs font-semibold text-muted mt-0.5">
+                    WHO suggests under 6 tsp/day of free sugar for kids.
+                  </p>
+                </div>
+                <div className="rounded-2xl border-2 border-[#d4d0c5] bg-[#fffdf7] p-3">
+                  <p className="text-lg leading-none" aria-hidden="true">🧂</p>
+                  <p className="font-display font-bold text-sm text-ink mt-1.5">1g salt ≈ 400mg Na</p>
+                  <p className="text-xs font-semibold text-muted mt-0.5">
+                    Daily limit: 2,000mg sodium (adults) · 1,500mg (kids).
+                  </p>
+                </div>
+                <div className="rounded-2xl border-2 border-[#d4d0c5] bg-[#fffdf7] p-3">
+                  <p className="text-lg leading-none" aria-hidden="true">🥇</p>
+                  <p className="font-display font-bold text-sm text-ink mt-1.5">Check the Top 3</p>
+                  <p className="text-xs font-semibold text-muted mt-0.5">
+                    Ingredients are listed heaviest first on every FSSAI pack.
+                  </p>
+                </div>
+              </div>
             </section>
           </div>
         )}

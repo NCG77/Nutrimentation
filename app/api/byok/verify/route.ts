@@ -19,7 +19,7 @@ export async function POST(req: Request) {
 
     const slot = buildByokSlot(byok, "text");
     try {
-      await callTextSlot(slot, 'Return {"ok":true}', "ping", 20);
+      await callTextSlot(slot, 'Return {"ok":true}', "ping", 160);
       return Response.json({
         success: true,
         valid: true,

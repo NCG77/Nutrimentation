@@ -42,8 +42,8 @@ export function ScoreDial({ score, tag, size = 86 }: ScoreDialProps) {
     return () => cancelAnimationFrame(frame);
   }, [clamped]);
 
-  const stroke = 8;
-  const radius = (size - stroke) / 2;
+  const radius = 41;
+  const strokeWidth = 9.5;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (clamped / 100) * circumference;
 
@@ -56,40 +56,60 @@ export function ScoreDial({ score, tag, size = 86 }: ScoreDialProps) {
 
   return (
     <div
-      className="relative inline-flex items-center justify-center rounded-full border-[2.5px] border-ink shrink-0 animate-celebrate-pop"
-      style={{ width: size, height: size, backgroundColor: palette.bg }}
+      className="relative inline-flex items-center justify-center shrink-0 animate-celebrate-pop"
+      style={{ width: size, height: size }}
+      role="img"
       aria-label={`Nutrition score ${clamped} out of 100`}
     >
-      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
+      <svg
+        viewBox="0 0 100 100"
+        className="w-full h-full block -rotate-90"
+        aria-hidden="true"
+      >
+        {/* Background disc */}
+        <circle cx="50" cy="50" r="46.5" fill={palette.bg} />
+        {/* Track ring */}
         <circle
-          cx={size / 2}
-          cy={size / 2}
+          cx="50"
+          cy="50"
           r={radius}
           fill="none"
           stroke="#e4e4e7"
-          strokeWidth={stroke}
+          strokeWidth={strokeWidth}
         />
+        {/* Score progress arc */}
         <circle
-          cx={size / 2}
-          cy={size / 2}
+          cx="50"
+          cy="50"
           r={radius}
           fill="none"
           stroke={palette.ring}
-          strokeWidth={stroke}
+          strokeWidth={strokeWidth}
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
           className="score-ring-arc"
         />
+        {/* Outer ink border drawn in the exact same coordinate space so it never clips or shifts */}
+        <circle
+          cx="50"
+          cy="50"
+          r="48.25"
+          fill="none"
+          stroke="#18181b"
+          strokeWidth="3.2"
+        />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center leading-none">
         <span
-          className="font-display font-bold"
-          style={{ fontSize: Math.round(size * 0.32), color: palette.text }}
+          className="font-display font-bold tabular-nums leading-none"
+          style={{ fontSize: Math.round(size * 0.3), color: palette.text }}
         >
           {displayScore}
         </span>
-        <span className="text-[10px] font-extrabold text-muted">/100</span>
+        <span className="mt-0.5 text-[10px] font-extrabold leading-none tracking-tight text-muted tabular-nums">
+          /100
+        </span>
       </div>
     </div>
   );

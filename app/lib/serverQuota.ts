@@ -114,3 +114,50 @@ export async function consumeQuota(
     };
   });
 }
+
+/**
+ * Refunds a single consumed quota unit when upstream processing fails.
+ * Best-effort and never throws so the original error is preserved.
+ */
+export async function refundQuota(
+  uid: string,
+  resource: "ai" | "ocr" | "byok",
+  usedCredit = false
+): Promise<void> {
+  const db = getAdminDb();
+  if (!db) return;
+
+  const userRef = db.collection("users").doc(uid);
+  const monthKey = currentMonthKey();
+
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists) return;
+      const usage = snap.data()?.usage;
+      if (!usage || usage.monthKey !== monthKey) return;
+
+      const updated: UserUsage = {
+        monthKey,
+        aiSummaries: Number(usage.aiSummaries ?? 0),
+        ocrScans: Number(usage.ocrScans ?? 0),
+        extraOcrCredits: Number(usage.extraOcrCredits ?? 0),
+        byokScans: Number(usage.byokScans ?? 0),
+      };
+
+      if (resource === "byok") {
+        updated.byokScans = Math.max(0, (updated.byokScans ?? 0) - 1);
+      } else if (resource === "ai") {
+        updated.aiSummaries = Math.max(0, updated.aiSummaries - 1);
+      } else if (usedCredit) {
+        updated.extraOcrCredits += 1;
+      } else {
+        updated.ocrScans = Math.max(0, updated.ocrScans - 1);
+      }
+
+      tx.update(userRef, { usage: updated });
+    });
+  } catch {
+    // Best effort refund
+  }
+}
