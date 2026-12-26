@@ -123,3 +123,72 @@ export function sodiumToPercentDv(
   const limit = isKid ? 1500 : 2000;
   return Math.round((sodiumMg / limit) * 100);
 }
+
+/**
+ * Extracts numeric serving weight/volume in grams or ml from Indian pack labels.
+ * Handles formats like "30g", "2 biscuits (16 g)", "1 sachet (12.5g)", "200 ml".
+ */
+export function parseServingSizeGrams(servingSize: string | null | undefined): number | null {
+  if (!servingSize || typeof servingSize !== "string") return null;
+  const trimmed = servingSize.trim();
+  if (!trimmed) return null;
+
+  // Prefer values inside parentheses first (e.g., "2 biscuits (16 g)")
+  const parenMatch = trimmed.match(/\(\s*(\d+(?:[.,]\d+)?)\s*(?:g|gm|gms|gram|grams|ml)\s*\)/i);
+  if (parenMatch) {
+    const val = Number.parseFloat(parenMatch[1].replace(",", "."));
+    return Number.isFinite(val) && val > 0 && val <= 2000 ? val : null;
+  }
+
+  // Otherwise match first explicit g/ml quantity
+  const unitMatch = trimmed.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gm|gms|gram|grams|ml)\b/i);
+  if (unitMatch) {
+    const val = Number.parseFloat(unitMatch[1].replace(",", "."));
+    return Number.isFinite(val) && val > 0 && val <= 2000 ? val : null;
+  }
+
+  return null;
+}
+
+/**
+ * Scales per-100g nutriments by an arbitrary multiplier (e.g., servingGrams / 100).
+ */
+export function scaleNutriments(
+  nutriments: NormalizedNutriments,
+  multiplier: number
+): NormalizedNutriments {
+  if (!Number.isFinite(multiplier) || multiplier <= 0) {
+    return { ...nutriments };
+  }
+  const scale1 = (v: number | null) =>
+    v !== null && Number.isFinite(v) ? Math.round(v * multiplier * 10) / 10 : null;
+  const scale0 = (v: number | null) =>
+    v !== null && Number.isFinite(v) ? Math.round(v * multiplier) : null;
+
+  return {
+    kcal: scale1(nutriments.kcal),
+    fatG: scale1(nutriments.fatG),
+    saturatedFatG: scale1(nutriments.saturatedFatG),
+    transFatG: scale1(nutriments.transFatG),
+    carbsG: scale1(nutriments.carbsG),
+    sugarsG: scale1(nutriments.sugarsG),
+    proteinG: scale1(nutriments.proteinG),
+    fiberG: scale1(nutriments.fiberG),
+    sodiumMg: scale0(nutriments.sodiumMg),
+    servingSize: nutriments.servingSize,
+  };
+}
+
+/**
+ * Converts nutrient values entered "per serving" into normalized "per 100g/100ml"
+ * so scoring rules remain accurate across different pack sizes.
+ */
+export function convertServingToPer100g(
+  nutriments: NormalizedNutriments,
+  servingGrams: number
+): NormalizedNutriments {
+  if (!Number.isFinite(servingGrams) || servingGrams <= 0) {
+    return { ...nutriments };
+  }
+  return scaleNutriments(nutriments, 100 / servingGrams);
+}

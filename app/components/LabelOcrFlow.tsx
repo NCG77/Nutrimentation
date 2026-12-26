@@ -1,15 +1,19 @@
 "use client";
 
 import React, { useState } from "react";
-import { Camera, CheckCircle2, Edit3, Sparkles, Upload, AlertTriangle } from "lucide-react";
+import { Camera, CheckCircle2, Edit3, Sparkles, Upload, AlertTriangle, Info } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/app/lib/apiClient";
 import { getByokHeaders } from "@/app/lib/byokStorage";
 import { compressImageForOcr } from "@/app/lib/imageCompress";
-import { LabelOcrResult, ProductRecord } from "@/app/lib/types";
+import { scoreProduct } from "@/app/lib/scoring";
+import { convertServingToPer100g, parseServingSizeGrams } from "@/app/lib/units";
+import { LabelOcrResult, NormalizedNutriments, ProductRecord } from "@/app/lib/types";
 import { MascotBadge } from "./ui/MascotBadge";
 
 interface LabelOcrFlowProps {
   barcode: string;
+  /** Existing product record to prefill the review form when updating a pack label. */
+  initialProduct?: ProductRecord | null;
   onProductReady: (product: ProductRecord) => void;
   onCancel: () => void;
   onQuotaHit?: () => void;
@@ -21,8 +25,15 @@ interface PhotoSlot {
   previewUrl: string;
 }
 
+/**
+ * Label photo OCR and manual entry workflow for uncatalogued or updated packs.
+ * Supports entering values per 100g/ml or per serving (auto-converted to per 100g
+ * via `convertServingToPer100g`) and falls back to client-side scoring when
+ * offline or when submission fails.
+ */
 export function LabelOcrFlow({
   barcode,
+  initialProduct = null,
   onProductReady,
   onCancel,
   onQuotaHit,
@@ -31,26 +42,70 @@ export function LabelOcrFlow({
   const [ingredientsPhoto, setIngredientsPhoto] = useState<PhotoSlot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [mode, setMode] = useState<"snap" | "review">("snap");
+  const [mode, setMode] = useState<"snap" | "review">(initialProduct ? "review" : "snap");
+
+  // Entry basis: Indian packs often print either per 100g or per serve (e.g. 20g / 2 biscuits)
+  const [entryBasis, setEntryBasis] = useState<"per-100g" | "per-serving">("per-100g");
 
   // Editable human-review fields
-  const [name, setName] = useState("");
-  const [brand, setBrand] = useState("");
-  const [category, setCategory] = useState("Packaged Snack");
-  const [ingredientsText, setIngredientsText] = useState("");
-  const [allergensText, setAllergensText] = useState("");
-  const [kcal, setKcal] = useState("");
-  const [sugarsG, setSugarsG] = useState("");
-  const [sodiumMg, setSodiumMg] = useState("");
-  const [proteinG, setProteinG] = useState("");
-  const [fiberG, setFiberG] = useState("");
-  const [fatG, setFatG] = useState("");
-  const [saturatedFatG, setSaturatedFatG] = useState("");
-  const [carbsG, setCarbsG] = useState("");
-  const [servingSize, setServingSize] = useState("");
+  const [name, setName] = useState(initialProduct?.name || "");
+  const [brand, setBrand] = useState(initialProduct?.brand || "");
+  const [category, setCategory] = useState(initialProduct?.category || "Packaged Snack");
+  const [packSizeNote, setPackSizeNote] = useState(initialProduct?.packSizeNote || "");
+  const [ingredientsText, setIngredientsText] = useState(initialProduct?.ingredientsText || "");
+  const [allergensText, setAllergensText] = useState(initialProduct?.allergensText || "");
+  const [kcal, setKcal] = useState(
+    initialProduct?.nutriments.kcal !== null && initialProduct?.nutriments.kcal !== undefined
+      ? String(initialProduct.nutriments.kcal)
+      : ""
+  );
+  const [sugarsG, setSugarsG] = useState(
+    initialProduct?.nutriments.sugarsG !== null && initialProduct?.nutriments.sugarsG !== undefined
+      ? String(initialProduct.nutriments.sugarsG)
+      : ""
+  );
+  const [sodiumMg, setSodiumMg] = useState(
+    initialProduct?.nutriments.sodiumMg !== null && initialProduct?.nutriments.sodiumMg !== undefined
+      ? String(initialProduct.nutriments.sodiumMg)
+      : ""
+  );
+  const [proteinG, setProteinG] = useState(
+    initialProduct?.nutriments.proteinG !== null && initialProduct?.nutriments.proteinG !== undefined
+      ? String(initialProduct.nutriments.proteinG)
+      : ""
+  );
+  const [fiberG, setFiberG] = useState(
+    initialProduct?.nutriments.fiberG !== null && initialProduct?.nutriments.fiberG !== undefined
+      ? String(initialProduct.nutriments.fiberG)
+      : ""
+  );
+  const [fatG, setFatG] = useState(
+    initialProduct?.nutriments.fatG !== null && initialProduct?.nutriments.fatG !== undefined
+      ? String(initialProduct.nutriments.fatG)
+      : ""
+  );
+  const [saturatedFatG, setSaturatedFatG] = useState(
+    initialProduct?.nutriments.saturatedFatG !== null &&
+      initialProduct?.nutriments.saturatedFatG !== undefined
+      ? String(initialProduct.nutriments.saturatedFatG)
+      : ""
+  );
+  const [carbsG, setCarbsG] = useState(
+    initialProduct?.nutriments.carbsG !== null && initialProduct?.nutriments.carbsG !== undefined
+      ? String(initialProduct.nutriments.carbsG)
+      : ""
+  );
+  const [servingSize, setServingSize] = useState(initialProduct?.nutriments.servingSize || "");
   const [shareWithCommunity, setShareWithCommunity] = useState(true);
   const [confidence, setConfidence] = useState<Record<string, "high" | "medium" | "low">>({});
   const [notes, setNotes] = useState<string[]>([]);
+
+  const parsedServingG = parseServingSizeGrams(servingSize);
+
+  const releasePhotos = () => {
+    setNutritionPhoto(null);
+    setIngredientsPhoto(null);
+  };
 
   const handlePhotoPick = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -84,16 +139,17 @@ export function LabelOcrFlow({
         "/api/scan-label",
         {
           method: "POST",
+          timeoutMs: 20000,
           headers: getByokHeaders("vision"),
           body: JSON.stringify({ barcode: /^\d{8,14}$/.test(barcode) ? barcode : undefined, images }),
         }
       );
 
       const ex = res.extracted;
-      setName(ex.productName || "");
-      setBrand(ex.brand || "");
-      setIngredientsText(ex.ingredientsText || "");
-      setAllergensText(ex.allergensText || "");
+      setName(ex.productName || name);
+      setBrand(ex.brand || brand);
+      setIngredientsText(ex.ingredientsText || ingredientsText);
+      setAllergensText(ex.allergensText || allergensText);
       setKcal(ex.nutriments.kcal !== null ? String(ex.nutriments.kcal) : "");
       setSugarsG(ex.nutriments.sugarsG !== null ? String(ex.nutriments.sugarsG) : "");
       setSodiumMg(ex.nutriments.sodiumMg !== null ? String(ex.nutriments.sodiumMg) : "");
@@ -105,6 +161,8 @@ export function LabelOcrFlow({
       setServingSize(ex.nutriments.servingSize || "");
       setConfidence(ex.fieldConfidence || {});
       setNotes(ex.notes || []);
+      setEntryBasis("per-100g");
+      releasePhotos();
       setMode("review");
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 402 && onQuotaHit) {
@@ -132,41 +190,92 @@ export function LabelOcrFlow({
       setError("Please give this snack a name before checking.");
       return;
     }
+    if (entryBasis === "per-serving" && !parsedServingG) {
+      setError("Enter a serving size with grams or ml (like '30g' or '2 biscuits (16g)') so we can convert accurately to per 100g.");
+      return;
+    }
 
     setLoading(true);
     setError("");
     const safeBarcode = /^\d{8,14}$/.test(barcode) ? barcode : `890${Date.now().toString().slice(-10)}`;
 
+    const rawNutriments: NormalizedNutriments = {
+      kcal: toNum(kcal),
+      fatG: toNum(fatG),
+      saturatedFatG: toNum(saturatedFatG),
+      transFatG: null,
+      carbsG: toNum(carbsG),
+      sugarsG: toNum(sugarsG),
+      proteinG: toNum(proteinG),
+      fiberG: toNum(fiberG),
+      sodiumMg: toNum(sodiumMg) !== null ? Math.round(toNum(sodiumMg)!) : null,
+      servingSize: servingSize.trim() || null,
+    };
+
+    const normalizedNutriments =
+      entryBasis === "per-serving" && parsedServingG
+        ? convertServingToPer100g(rawNutriments, parsedServingG)
+        : rawNutriments;
+
+    const localFallbackProduct: ProductRecord = {
+      barcode: safeBarcode,
+      name: name.trim(),
+      brand: brand.trim() || "Unknown Brand",
+      category: category.trim() || "Packaged Snack",
+      imageUrl: null,
+      ingredientsText: ingredientsText.trim(),
+      allergensText: allergensText.trim(),
+      origin: "India",
+      nutriments: normalizedNutriments,
+      source: "manual-entry",
+      confidence: "medium",
+      nutritionScoreBase: 50,
+      updatedAt: new Date().toISOString(),
+      packSizeNote: packSizeNote.trim() || null,
+      entryBasis,
+      localOverride: true,
+      isStale: false,
+      lookupStatus: "fresh",
+    };
+    localFallbackProduct.nutritionScoreBase = scoreProduct(localFallbackProduct, null).score;
+
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+    if (isOffline) {
+      releasePhotos();
+      onProductReady(localFallbackProduct);
+      return;
+    }
+
     try {
       const payload = {
         barcode: safeBarcode,
-        name: name.trim(),
-        brand: brand.trim() || "Unknown Brand",
-        category: category.trim() || "Packaged Snack",
-        ingredientsText: ingredientsText.trim(),
-        allergensText: allergensText.trim(),
+        name: localFallbackProduct.name,
+        brand: localFallbackProduct.brand,
+        category: localFallbackProduct.category,
+        ingredientsText: localFallbackProduct.ingredientsText,
+        allergensText: localFallbackProduct.allergensText,
         shareWithCommunity,
-        nutriments: {
-          kcal: toNum(kcal),
-          fatG: toNum(fatG),
-          saturatedFatG: toNum(saturatedFatG),
-          transFatG: null,
-          carbsG: toNum(carbsG),
-          sugarsG: toNum(sugarsG),
-          proteinG: toNum(proteinG),
-          fiberG: toNum(fiberG),
-          sodiumMg: toNum(sodiumMg) !== null ? Math.round(toNum(sodiumMg)!) : null,
-          servingSize: servingSize.trim() || null,
-        },
+        nutriments: normalizedNutriments,
       };
 
       const res = await apiFetch<{ success: boolean; product: ProductRecord }>(
         "/api/products/submit",
-        { method: "POST", body: JSON.stringify(payload) }
+        { method: "POST", timeoutMs: 8000, body: JSON.stringify(payload) }
       );
-      onProductReady(res.product);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save label details.");
+      releasePhotos();
+      onProductReady({
+        ...res.product,
+        packSizeNote: localFallbackProduct.packSizeNote,
+        entryBasis,
+        localOverride: true,
+        isStale: false,
+        lookupStatus: "fresh",
+      });
+    } catch {
+      // Never block the shopper in a slow-signal mall — score & save locally!
+      releasePhotos();
+      onProductReady(localFallbackProduct);
     } finally {
       setLoading(false);
     }
@@ -181,11 +290,15 @@ export function LabelOcrFlow({
         <MascotBadge mood="thinking" size={58} decorative />
         <div>
           <h2 className="text-xl font-bold text-ink">
-            {mode === "snap" ? "We haven’t met this snack yet!" : "Quick Check — Look Right?"}
+            {initialProduct
+              ? "Update Label for This Pack"
+              : mode === "snap"
+                ? "Local pack not in database yet!"
+                : "Quick Check — Look Right?"}
           </h2>
           <p className="text-sm font-semibold text-muted mt-0.5">
             {mode === "snap"
-              ? "We never guess nutrition facts. Snap the back label in 1–2 quick photos — or type it in."
+              ? "Many regional Indian snacks & small sachets aren’t online yet. We never guess — snap the back label or type it in (works offline too!)."
               : "Review what NutriBuddy spotted. Yellow boxes mean blurry print — fix anything that looks off!"}
           </p>
           {barcode && (
@@ -292,7 +405,10 @@ export function LabelOcrFlow({
 
           <button
             type="button"
-            onClick={onCancel}
+            onClick={() => {
+              releasePhotos();
+              onCancel();
+            }}
             className="w-full text-sm font-bold text-muted underline underline-offset-4 py-2 cursor-pointer"
           >
             Back to scanner
@@ -337,6 +453,79 @@ export function LabelOcrFlow({
                 placeholder="e.g., Saffola"
               />
             </div>
+          </div>
+
+          {/* Serving Size & Basis Selector */}
+          <div className="rounded-2xl border-2 border-[#d4d0c5] bg-[#f5f2e8] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-ink">
+                Values on my pack are listed as:
+              </span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEntryBasis("per-100g")}
+                  aria-pressed={entryBasis === "per-100g"}
+                  className={`min-h-[34px] px-3 rounded-full border-2 text-xs font-extrabold cursor-pointer ${
+                    entryBasis === "per-100g"
+                      ? "bg-[#fbbf24] border-ink text-[#18181b]"
+                      : "bg-white border-[#d4d0c5] text-ink"
+                  }`}
+                >
+                  Per 100g / ml
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEntryBasis("per-serving")}
+                  aria-pressed={entryBasis === "per-serving"}
+                  className={`min-h-[34px] px-3 rounded-full border-2 text-xs font-extrabold cursor-pointer ${
+                    entryBasis === "per-serving"
+                      ? "bg-[#fbbf24] border-ink text-[#18181b]"
+                      : "bg-white border-[#d4d0c5] text-ink"
+                  }`}
+                >
+                  Per Serving
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="ocr-serving" className="block text-xs font-extrabold mb-1">
+                  Serving Size {entryBasis === "per-serving" ? "*" : "(optional)"}
+                </label>
+                <input
+                  id="ocr-serving"
+                  className="input-tactile"
+                  value={servingSize}
+                  onChange={(e) => setServingSize(e.target.value)}
+                  placeholder="e.g., 30g or 2 biscuits (16g)"
+                />
+              </div>
+              <div>
+                <label htmlFor="ocr-pack-note" className="block text-xs font-extrabold mb-1">
+                  Pack Size / Variant (optional)
+                </label>
+                <input
+                  id="ocr-pack-note"
+                  className="input-tactile"
+                  value={packSizeNote}
+                  onChange={(e) => setPackSizeNote(e.target.value)}
+                  placeholder="e.g., ₹10 sachet, 200g family pack"
+                />
+              </div>
+            </div>
+
+            {entryBasis === "per-serving" && (
+              <p className="text-[11px] font-bold text-[#047857] flex items-start gap-1.5">
+                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {parsedServingG
+                    ? `Auto-converting ${parsedServingG}g serve → per 100g so scoring stays accurate across pack sizes.`
+                    : "Include grams or ml (like '25g' or '200 ml') so we can normalize accurately."}
+                </span>
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -503,14 +692,14 @@ export function LabelOcrFlow({
               className="mt-0.5 w-4 h-4 accent-[#059669]"
             />
             <span>
-              Submit this label for review to help other Indian families scan it faster next time!
+              Submit this label for review to help other Indian families scan it faster next time! (Always saved locally on your phone too.)
             </span>
           </label>
 
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
             <button type="submit" disabled={loading} className="btn-tactile btn-emerald flex-1">
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              {loading ? "Checking…" : "Confirm & Check Snack"}
+              {loading ? "Saving…" : "Confirm & Check Snack"}
             </button>
             <button
               type="button"

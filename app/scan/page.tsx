@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -17,18 +18,46 @@ import { useAuth } from "@/app/context/AuthContext";
 import { apiFetch, ApiClientError } from "@/app/lib/apiClient";
 import { getByokHeaders } from "@/app/lib/byokStorage";
 import { evaluateQuotaDecision, resolveActivePlan } from "@/app/lib/entitlements";
+import { loadLocalProductCache, saveLocalProductCache } from "@/app/lib/localProductCache";
+import {
+  loadLocalScanHistory,
+  saveLocalScanHistoryItem,
+  toggleLocalScanFavorite,
+} from "@/app/lib/localHistory";
 import { loadOnboardingDraft } from "@/app/lib/onboardingDraft";
 import { scoreProduct } from "@/app/lib/scoring";
-import { fetchScanHistory, saveScanToHistory, toggleScanFavorite } from "@/app/lib/userDb";
 import { AISummary, ProductRecord, ScanHistoryItem, UserProfile } from "@/app/lib/types";
-import { BarcodeScanner, decodeBarcodeFromFile } from "@/app/components/BarcodeScanner";
-import { LabelOcrFlow } from "@/app/components/LabelOcrFlow";
 import { ProductVerdictCard } from "@/app/components/ProductVerdictCard";
 import { LabelFactsCarousel } from "@/app/components/home/LabelFactsCarousel";
 import { BrandHeader } from "@/app/components/ui/BrandHeader";
 import { BottomNav } from "@/app/components/ui/BottomNav";
 import { MascotBadge } from "@/app/components/ui/MascotBadge";
 import { ModalDialog } from "@/app/components/ui/ModalDialog";
+
+// Lazy-load heavy camera scanner and OCR flows so /scan loads fast on older phones.
+const BarcodeScanner = dynamic(
+  () => import("@/app/components/BarcodeScanner").then((m) => m.BarcodeScanner),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="tactile-card p-6 bg-white text-center text-sm font-bold text-muted">
+        Loading camera scanner…
+      </div>
+    ),
+  }
+);
+
+const LabelOcrFlow = dynamic(
+  () => import("@/app/components/LabelOcrFlow").then((m) => m.LabelOcrFlow),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="tactile-card p-6 bg-white text-center text-sm font-bold text-muted">
+        Loading label reader…
+      </div>
+    ),
+  }
+);
 
 const DEFAULT_FALLBACK_PROFILE: UserProfile = {
   id: "primary",
@@ -56,10 +85,13 @@ export default function ScanPage() {
   const [showScanner, setShowScanner] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [networkRetryBarcode, setNetworkRetryBarcode] = useState<string | null>(null);
 
   const [product, setProduct] = useState<ProductRecord | null>(null);
+  const [offlineCopy, setOfflineCopy] = useState(false);
   const [swaps, setSwaps] = useState<ProductRecord[]>([]);
   const [notFoundBarcode, setNotFoundBarcode] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
   const [showOcr, setShowOcr] = useState(false);
 
   const [aiSummary, setAiSummary] = useState<AISummary | null>(null);
@@ -80,17 +112,7 @@ export default function ScanPage() {
 
   useEffect(() => {
     if (!user) return;
-    let active = true;
-    fetchScanHistory(user.uid, 4)
-      .then((items) => {
-        if (active) setRecentScans(items);
-      })
-      .catch(() => {
-        // Non-blocking
-      });
-    return () => {
-      active = false;
-    };
+    setRecentScans(loadLocalScanHistory(user.uid, 4));
   }, [user]);
 
   const activePlan = resolveActivePlan(account?.plan, account?.planExpiresAt);
@@ -102,34 +124,26 @@ export default function ScanPage() {
   );
 
   const persistScan = useCallback(
-    async (prod: ProductRecord, summary: AISummary | null) => {
+    (prod: ProductRecord) => {
       if (!user) return;
-      try {
-        const sc = scoreProduct(prod, activeProfile);
-        const scannedAt = new Date().toISOString();
-        const entry = {
-          barcode: prod.barcode,
-          productName: prod.name,
-          brand: prod.brand,
-          imageUrl: prod.imageUrl,
-          score: sc.score,
-          tag: sc.tag,
-          profileId: activeProfile?.id || "primary",
-          favorite: false,
-          allergenAlert: sc.allergenAlert,
-          aiSummarySnapshot: summary,
-          scannedAt,
-        };
-        const id = await saveScanToHistory(user.uid, entry);
-        setSavedScanId(id);
-        setFavorite(false);
-        setRecentScans((prev) => [
-          { ...entry, id },
-          ...prev.filter((item) => item.barcode !== prod.barcode),
-        ].slice(0, 4));
-      } catch {
-        // Non-blocking
-      }
+      saveLocalProductCache(prod);
+      const sc = scoreProduct(prod, activeProfile);
+      const saved = saveLocalScanHistoryItem(user.uid, {
+        barcode: prod.barcode,
+        productName: prod.name,
+        brand: prod.brand,
+        imageUrl: null,
+        score: sc.score,
+        tag: sc.tag,
+        profileId: activeProfile?.id || "primary",
+        favorite: false,
+        allergenAlert: sc.allergenAlert,
+        aiSummarySnapshot: null,
+        scannedAt: new Date().toISOString(),
+      });
+      setSavedScanId(saved.id);
+      setFavorite(saved.favorite);
+      setRecentScans(loadLocalScanHistory(user.uid, 4));
     },
     [user, activeProfile]
   );
@@ -170,6 +184,7 @@ export default function ScanPage() {
         };
         const res = await apiFetch<{ success: boolean; summary: AISummary }>("/api/summarize", {
           method: "POST",
+          timeoutMs: 15000,
           headers: getByokHeaders("text"),
           body: JSON.stringify(body),
         });
@@ -194,7 +209,7 @@ export default function ScanPage() {
   );
 
   const lookupBarcode = useCallback(
-    async (rawCode: string) => {
+    async (rawCode: string, options: { skipCache?: boolean } = {}) => {
       const cleaned = rawCode.replace(/\D/g, "");
       if (cleaned.length < 8 || cleaned.length > 14) {
         setError("Please enter a valid 8 to 14 digit barcode number.");
@@ -203,29 +218,63 @@ export default function ScanPage() {
       setBarcode(cleaned);
       setShowScanner(false);
       setError("");
+      setNetworkRetryBarcode(null);
       setProduct(null);
+      setOfflineCopy(false);
       setAiSummary(null);
       setAiNotice(null);
       setNotFoundBarcode(null);
+      setEditingProduct(null);
       setShowOcr(false);
-      setBusy(true);
 
+      // 1) Fast local-first lookup (instant in malls and on older devices)
+      if (!options.skipCache) {
+        const freshCached = loadLocalProductCache(cleaned, { allowStale: false });
+        if (freshCached) {
+          setProduct(freshCached.product);
+          setSwaps([]);
+          persistScan(freshCached.product);
+          return;
+        }
+      }
+
+      const staleCached = loadLocalProductCache(cleaned, { allowStale: true });
+
+      setBusy(true);
       try {
         const res = await apiFetch<{
           success: boolean;
           found: boolean;
+          isStale?: boolean;
           product: ProductRecord;
           swaps: ProductRecord[];
-        }>(`/api/products/${cleaned}`);
-        setProduct(res.product);
+        }>(`/api/products/${cleaned}`, { timeoutMs: 8000 });
+        const loaded: ProductRecord = {
+          ...res.product,
+          isStale: Boolean(res.isStale || res.product.isStale),
+        };
+        setProduct(loaded);
         setSwaps(res.swaps || []);
-        persistScan(res.product, null);
+        persistScan(loaded);
       } catch (err) {
         if (err instanceof ApiClientError && err.status === 404) {
+          // Honestly not in catalog (e.g., local Indian snack / new sachet)
           setNotFoundBarcode(cleaned);
           setShowOcr(true);
+        } else if (staleCached) {
+          // Slow/offline in mall — fall back cleanly to stale local copy
+          setProduct(staleCached.product);
+          setOfflineCopy(true);
+          setSwaps([]);
+          persistScan(staleCached.product);
         } else {
-          setError(err instanceof Error ? err.message : "Could not check barcode.");
+          // Honest network error (do NOT mislabel as "not found")
+          setNetworkRetryBarcode(cleaned);
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not reach product database. Retry or snap the back label offline!"
+          );
         }
       } finally {
         setBusy(false);
@@ -240,12 +289,14 @@ export default function ScanPage() {
     setError("");
     setBusy(true);
     try {
-      // Zero-cost client-side barcode decode first!
+      // Dynamic import so html5-qrcode isn't parsed until user picks a photo
+      const { decodeBarcodeFromFile } = await import("@/app/components/BarcodeScanner");
       const decoded = await decodeBarcodeFromFile(file);
       if (decoded) {
         await lookupBarcode(decoded);
       } else {
         setNotFoundBarcode(barcode.replace(/\D/g, "") || "");
+        setEditingProduct(null);
         setShowOcr(true);
       }
     } finally {
@@ -254,19 +305,23 @@ export default function ScanPage() {
     }
   };
 
-  const handleToggleFavorite = async () => {
+  const handleToggleFavorite = () => {
     if (!user || !savedScanId) return;
     const next = !favorite;
     setFavorite(next);
-    await toggleScanFavorite(user.uid, savedScanId, next).catch(() => setFavorite(!next));
+    toggleLocalScanFavorite(user.uid, savedScanId, next);
+    setRecentScans(loadLocalScanHistory(user.uid, 4));
   };
 
   const resetToScanner = () => {
     setProduct(null);
+    setOfflineCopy(false);
     setAiSummary(null);
     setAiNotice(null);
     setNotFoundBarcode(null);
+    setEditingProduct(null);
     setShowOcr(false);
+    setNetworkRetryBarcode(null);
     setError("");
   };
 
@@ -349,21 +404,31 @@ export default function ScanPage() {
             aiNotice={aiNotice}
             swaps={swaps}
             favorite={favorite}
+            offlineCopy={offlineCopy}
             onToggleFavorite={savedScanId ? handleToggleFavorite : undefined}
             showAiButton={!aiSummary}
             onRequestAi={() => requestAiSummary(product)}
+            onUpdateLabel={() => {
+              setNotFoundBarcode(product.barcode);
+              setEditingProduct(product);
+              setProduct(null);
+              setShowOcr(true);
+            }}
           />
         ) : showOcr ? (
-          /* HONEST NOT-FOUND / LABEL OCR FLOW */
+          /* HONEST NOT-FOUND / LABEL OCR / UPDATE FLOW */
           <LabelOcrFlow
             barcode={notFoundBarcode || ""}
+            initialProduct={editingProduct}
             onCancel={resetToScanner}
             onQuotaHit={() => setUpgradeModalOpen(true)}
             onProductReady={(ocrProduct) => {
               setShowOcr(false);
+              setEditingProduct(null);
+              setOfflineCopy(false);
               setProduct(ocrProduct);
               setSwaps([]);
-              persistScan(ocrProduct, null);
+              persistScan(ocrProduct);
             }}
           />
         ) : (
@@ -387,8 +452,31 @@ export default function ScanPage() {
               </div>
 
               {error && (
-                <div role="alert" className="rounded-2xl border-2 border-[#dc2626] bg-[#fef2f2] px-4 py-3 text-sm font-bold text-[#7f1d1d]">
-                  {error}
+                <div role="alert" className="rounded-2xl border-2 border-[#dc2626] bg-[#fef2f2] px-4 py-3 text-sm font-bold text-[#7f1d1d] space-y-2">
+                  <p>{error}</p>
+                  {networkRetryBarcode && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => lookupBarcode(networkRetryBarcode, { skipCache: true })}
+                        className="btn-tactile btn-white text-xs !min-h-[38px] px-3"
+                      >
+                        Retry Lookup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotFoundBarcode(networkRetryBarcode);
+                          setEditingProduct(null);
+                          setError("");
+                          setShowOcr(true);
+                        }}
+                        className="btn-tactile btn-mango text-xs !min-h-[38px] px-3"
+                      >
+                        Snap / Type Label Offline
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -398,6 +486,7 @@ export default function ScanPage() {
                   onClose={() => setShowScanner(false)}
                   onFallbackToLabel={() => {
                     setNotFoundBarcode("");
+                    setEditingProduct(null);
                     setShowOcr(true);
                   }}
                 />
@@ -434,6 +523,7 @@ export default function ScanPage() {
                       type="button"
                       onClick={() => {
                         setNotFoundBarcode("");
+                        setEditingProduct(null);
                         setShowOcr(true);
                       }}
                       className="btn-tactile btn-sky w-full text-sm"
@@ -498,7 +588,7 @@ export default function ScanPage() {
               </div>
             </section>
 
-            {/* Recent Checks */}
+            {/* Recent Checks (loaded instantaneously from device storage) */}
             {recentScans.length > 0 && (
               <section className="tactile-card bg-white p-5 space-y-3 animate-stagger-1">
                 <div className="flex items-center justify-between gap-2">
@@ -509,7 +599,7 @@ export default function ScanPage() {
                     <div>
                       <h2 className="text-lg font-bold text-ink leading-tight">Recent Checks</h2>
                       <p className="text-xs font-semibold text-muted">
-                        Tap any snack to open its score again
+                        Saved locally for 30 days · opens offline too
                       </p>
                     </div>
                   </div>

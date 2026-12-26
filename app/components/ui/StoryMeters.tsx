@@ -5,32 +5,44 @@ import { formatNutrient, sodiumToPercentDv, sugarToTeaspoons } from "@/app/lib/u
 interface StoryMetersProps {
   nutriments: NormalizedNutriments;
   isKid?: boolean;
+  /** Label describing the active measurement basis, e.g., "100g" or "30g serve". */
+  basisLabel?: string;
 }
 
 /**
  * Playful visual storytelling meters that turn raw grams/milligrams into
  * kid-readable comparisons (sugar teaspoons & % daily salt limit).
  */
-export function StoryMeters({ nutriments, isKid = false }: StoryMetersProps) {
+export function StoryMeters({
+  nutriments,
+  isKid = false,
+  basisLabel = "100g",
+}: StoryMetersProps) {
   const sugarTsp = sugarToTeaspoons(nutriments.sugarsG);
   const sodiumPct = sodiumToPercentDv(nutriments.sodiumMg, isKid);
 
   const sugarDots = sugarTsp !== null ? Math.min(8, Math.max(0, Math.round(sugarTsp))) : 0;
+  const isPerServing = basisLabel !== "100g";
+  const sugarHighLimit = isPerServing ? (isKid ? 6 : 10) : isKid ? 12 : 20;
+  const sugarMidLimit = isPerServing ? (isKid ? 3 : 5) : isKid ? 5 : 10;
+  const sodiumHighLimit = isPerServing ? (isKid ? 250 : 350) : isKid ? 450 : 600;
+  const sodiumMidLimit = isPerServing ? (isKid ? 120 : 200) : isKid ? 250 : 350;
+
   const sugarLevel =
     nutriments.sugarsG === null
       ? "unknown"
-      : nutriments.sugarsG > (isKid ? 12 : 20)
+      : nutriments.sugarsG > sugarHighLimit
         ? "high"
-        : nutriments.sugarsG > (isKid ? 5 : 10)
+        : nutriments.sugarsG > sugarMidLimit
           ? "mid"
           : "low";
 
   const sodiumLevel =
     nutriments.sodiumMg === null
       ? "unknown"
-      : nutriments.sodiumMg > (isKid ? 450 : 600)
+      : nutriments.sodiumMg > sodiumHighLimit
         ? "high"
-        : nutriments.sodiumMg > (isKid ? 250 : 350)
+        : nutriments.sodiumMg > sodiumMidLimit
           ? "mid"
           : "low";
 
@@ -54,7 +66,7 @@ export function StoryMeters({ nutriments, isKid = false }: StoryMetersProps) {
           {sugarTsp !== null ? `~${sugarTsp} tsp` : "—"}
         </p>
         <p className="text-xs font-bold text-muted mt-0.5">
-          {formatNutrient(nutriments.sugarsG, "g")} / 100g
+          {formatNutrient(nutriments.sugarsG, "g")} / {basisLabel}
         </p>
         {sugarTsp !== null && (
           <div className="flex flex-wrap gap-1 mt-2" aria-hidden="true">
@@ -80,7 +92,7 @@ export function StoryMeters({ nutriments, isKid = false }: StoryMetersProps) {
           {sodiumPct !== null ? `${sodiumPct}% DV` : "—"}
         </p>
         <p className="text-xs font-bold text-muted mt-0.5">
-          {formatNutrient(nutriments.sodiumMg, "mg", 0)} sodium / 100g
+          {formatNutrient(nutriments.sodiumMg, "mg", 0)} sodium / {basisLabel}
         </p>
         {sodiumPct !== null && (
           <div
@@ -115,7 +127,7 @@ export function StoryMeters({ nutriments, isKid = false }: StoryMetersProps) {
         <p className="font-display text-2xl font-bold text-ink mt-0.5">
           {formatNutrient(nutriments.proteinG, "g")}
         </p>
-        <p className="text-xs font-semibold text-muted">per 100g</p>
+        <p className="text-xs font-semibold text-muted">per {basisLabel}</p>
       </div>
 
       {/* Fiber */}
@@ -126,7 +138,7 @@ export function StoryMeters({ nutriments, isKid = false }: StoryMetersProps) {
         <p className="font-display text-2xl font-bold text-ink mt-0.5">
           {formatNutrient(nutriments.fiberG, "g")}
         </p>
-        <p className="text-xs font-semibold text-muted">per 100g</p>
+        <p className="text-xs font-semibold text-muted">per {basisLabel}</p>
       </div>
     </div>
   );
