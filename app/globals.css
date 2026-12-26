@@ -1,27 +1,262 @@
-/* Tailwind CSS v4 - using custom CSS approach instead */
-/* @import "tailwindcss"; */
+@import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+  --surface-canvas: #fffdf7;
+  --surface-card: #ffffff;
+  --surface-soft: #f5f2e8;
+  --ink-primary: #18181b;
+  --ink-muted: #52525b;
+
+  --brand-emerald: #059669;
+  --brand-emerald-dark: #047857;
+  --brand-emerald-soft: #ecfdf5;
+
+  --brand-mango: #fbbf24;
+  --brand-mango-dark: #b45309;
+  --brand-mango-soft: #fffbeb;
+
+  --brand-berry: #dc2626;
+  --brand-berry-dark: #991b1b;
+  --brand-berry-soft: #fef2f2;
+
+  --brand-sky: #2563eb;
+  --brand-sky-dark: #1d4ed8;
+  --brand-sky-soft: #eff6ff;
+
+  --brand-violet: #7c3aed;
+  --brand-violet-soft: #f5f3ff;
+
+  --border-ink: #18181b;
+  --radius-card: 1.5rem;
+  --radius-btn: 1.125rem;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: var(--surface-canvas);
+  --color-card: var(--surface-card);
+  --color-ink: var(--ink-primary);
+  --color-muted: var(--ink-muted);
+  --color-emerald: var(--brand-emerald);
+  --color-mango: var(--brand-mango);
+  --color-berry: var(--brand-berry);
+  --color-sky: var(--brand-sky);
+  --font-display: var(--font-fredoka), "Fredoka", ui-rounded, system-ui, sans-serif;
+  --font-sans: var(--font-nunito), "Nunito", ui-sans-serif, system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-nunito), "Nunito", ui-sans-serif, system-ui, sans-serif;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-fredoka), "Fredoka", ui-rounded, system-ui, sans-serif;
+  letter-spacing: -0.015em;
+}
+
+/* Tactile chunky controls with high-contrast 3D bottom lip */
+.tactile-card {
+  background: var(--surface-card);
+  border: 2.5px solid var(--border-ink);
+  border-bottom-width: 6px;
+  border-radius: var(--radius-card);
+}
+
+.tactile-card-soft {
+  background: var(--surface-soft);
+  border: 2px solid #d4d0c5;
+  border-bottom-width: 4px;
+  border-radius: 1.25rem;
+}
+
+.btn-tactile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.75rem 1.25rem;
+  font-family: var(--font-fredoka), "Fredoka", ui-rounded, system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1rem;
+  border: 2.5px solid var(--border-ink);
+  border-bottom-width: 5px;
+  border-radius: var(--radius-btn);
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn-tactile {
+    transition: transform 80ms ease, border-bottom-width 80ms ease, background-color 120ms ease;
+  }
+  .btn-tactile:active:not(:disabled) {
+    transform: translateY(3px);
+    border-bottom-width: 2px;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.btn-tactile:disabled,
+.btn-tactile[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-emerald {
+  background: var(--brand-emerald);
+  color: #ffffff;
+}
+.btn-emerald:hover:not(:disabled) {
+  background: var(--brand-emerald-dark);
+}
+
+.btn-mango {
+  background: var(--brand-mango);
+  color: var(--ink-primary);
+}
+.btn-mango:hover:not(:disabled) {
+  background: #f59e0b;
+}
+
+.btn-sky {
+  background: var(--brand-sky);
+  color: #ffffff;
+}
+.btn-sky:hover:not(:disabled) {
+  background: var(--brand-sky-dark);
+}
+
+.btn-berry {
+  background: var(--brand-berry);
+  color: #ffffff;
+}
+.btn-berry:hover:not(:disabled) {
+  background: var(--brand-berry-dark);
+}
+
+.btn-white {
+  background: #ffffff;
+  color: var(--ink-primary);
+}
+.btn-white:hover:not(:disabled) {
+  background: var(--surface-soft);
+}
+
+/* Tactile inputs */
+.input-tactile {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.7rem 1rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: #ffffff;
+  border: 2.5px solid var(--border-ink);
+  border-radius: 0.9rem;
+}
+
+.input-tactile::placeholder {
+  color: #71717a;
+  font-weight: 500;
+}
+
+/* Accessible high-contrast focus ring */
+:where(a:any-link, button, input, textarea, select, summary):focus-visible {
+  outline: 3px solid #2563eb;
+  outline-offset: 3px;
+}
+
+/* Native <dialog> scroll containment (progressive enhancement per MWG) */
+dialog:modal {
+  overscroll-behavior: contain;
+  border: 3px solid var(--border-ink);
+  border-bottom-width: 7px;
+  border-radius: 1.5rem;
+  padding: 0;
+  max-width: min(94vw, 520px);
+  width: 100%;
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+}
+
+dialog::backdrop {
+  background: rgb(24 24 27 / 0.62);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-pop-in {
+    animation: popIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .animate-float-soft {
+    animation: floatSoft 3.6s ease-in-out infinite;
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes floatSoft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+/* Visually hidden utility keeping content accessible to screen readers */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Forced Colors / High Contrast Mode support */
+@media (forced-colors: active) {
+  .tactile-card,
+  .btn-tactile,
+  .input-tactile {
+    border-color: CanvasText;
+  }
+}
+
+/* Warm subtle dot grid backdrop for playful depth without clutter */
+.bg-play-dots {
+  background-color: var(--surface-canvas);
+  background-image: radial-gradient(#e7e1d1 1.5px, transparent 1.5px);
+  background-size: 22px 22px;
+}
+
+/* Mobile-friendly camera reader cleanup */
+#reader video {
+  border-radius: 1rem;
+  object-fit: cover;
 }

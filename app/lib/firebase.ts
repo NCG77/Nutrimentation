@@ -1,5 +1,6 @@
-import { initializeApp, getApps } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { initializeApp, getApps, FirebaseApp } from "firebase/app";
+import { getAuth, Auth } from "firebase/auth";
+import { getFirestore, Firestore } from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -10,14 +11,37 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-const requiredKeys = ['apiKey', 'authDomain', 'projectId', 'appId'] as const;
-for (const key of requiredKeys) {
-  if (!firebaseConfig[key]) {
-    console.error(`Missing Firebase config: ${key}`);
+export const isFirebaseClientConfigured = Boolean(
+  firebaseConfig.apiKey &&
+    firebaseConfig.authDomain &&
+    firebaseConfig.projectId &&
+    firebaseConfig.appId
+);
+
+let cachedApp: FirebaseApp | null = null;
+let cachedAuth: Auth | null = null;
+let cachedDb: Firestore | null = null;
+
+function ensureApp(): FirebaseApp | null {
+  if (typeof window === "undefined" || !isFirebaseClientConfigured) {
+    return null;
   }
+  if (!cachedApp) {
+    cachedApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+  }
+  return cachedApp;
 }
 
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-const auth = getAuth(app);
+export function getClientAuth(): Auth | null {
+  const app = ensureApp();
+  if (!app) return null;
+  if (!cachedAuth) cachedAuth = getAuth(app);
+  return cachedAuth;
+}
 
-export { app, auth };
+export function getClientDb(): Firestore | null {
+  const app = ensureApp();
+  if (!app) return null;
+  if (!cachedDb) cachedDb = getFirestore(app);
+  return cachedDb;
+}

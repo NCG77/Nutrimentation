@@ -1,13 +1,30 @@
 import type { NextConfig } from "next";
-// @ts-ignore - next-pwa types are declared in types/next-pwa.d.ts
-import withPWA from "next-pwa";
 
 const nextConfig: NextConfig = {
-  turbopack: {},
+  poweredByHeader: false,
+  images: {
+    unoptimized: true,
+  },
+  async redirects() {
+    return [
+      { source: "/src/login_page", destination: "/login", permanent: true },
+      { source: "/src/signup_page", destination: "/signup", permanent: true },
+      { source: "/src/main_page", destination: "/scan", permanent: true },
+    ];
+  },
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
 };
 
-export default withPWA({
-  dest: 'public',
-  register: true,
-  skipWaiting: true,
-})(nextConfig);
+export default nextConfig;

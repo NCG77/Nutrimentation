@@ -1,0 +1,492 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Nutrimentation (India-first, DPDP Act 2023/Rules 2025)
+// ===============================================================
+//
+// Collection: products/{barcode}
+// Document ID: Product barcode (string)
+// Access: Public read (SEO product pages & signed-in scans); client writes denied (Admin SDK only)
+//
+// Collection: product_submissions/{submissionId}
+// Document ID: Submission ID (<= 128 chars)
+// Access: Authenticated create (own uid, status == 'pending'); owner read; no client update/delete
+// Fields:
+//   - barcode: string (required, 8..14 digits)
+//   - uid: string (required, must equal request.auth.uid, immutable)
+//   - submittedData: map (required, 1..30 keys; common text/URL fields bounded)
+//   - status: string (required, must be 'pending' on create)
+//   - createdAt: timestamp (required, within +/-5m of request.time)
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Access: Owner get only (NO list); owner create with free-tier/zero-usage invariants;
+//         owner update restricted to safe mutable keys only; NO client delete (/api/account/delete)
+// Fields:
+//   - email: string (valid email, <= 254, matches auth token email if present) or null (immutable)
+//   - displayName: string (<= 100) or null (mutable)
+//   - onboardingComplete: bool (mutable)
+//   - consent: map (required on create; cannot be deleted once set; mutable)
+//       - aiProcessing: bool (required)
+//       - consentedAt: timestamp | ISO date/datetime string (<= 40) | null (required)
+//       - policyVersion: string (required, 1..40)
+//   - activeProfileId: string (<= 80) or null (mutable)
+//   - plan: string (required on create: must be 'free'; immutable to clients)
+//   - planExpiresAt: null on create (timestamp | null managed by Admin SDK; immutable to clients)
+//   - razorpayCustomerId: null on create (string | null managed by Admin SDK; immutable to clients)
+//   - usage: map (required on create; immutable to clients)
+//       - aiSummaries: int (must be 0 on create)
+//       - ocrScans: int (must be 0 on create)
+//       - extraOcrCredits: int (must be 0 on create)
+//       - monthKey: string (required, YYYY-MM with logical month 01..12)
+//   - createdAt: timestamp (required on create, within +/-5m of request.time; immutable to clients)
+//
+// Collection: users/{uid}/profiles/{profileId}
+// Document ID: Profile ID (1..80 chars)
+// Access: Owner read/create/update/delete
+// Fields:
+//   - name: string (required, 1..60)
+//   - avatarEmoji: string (required, 1..16)
+//   - type: string (required, 'adult' | 'kid')
+//   - dietTypes: list of strings (required, <= 15 items, each 1..40 chars)
+//   - allergens: list of strings (required, <= 12 items, each 1..40 chars)
+//   - customConcerns: string (required, <= 300)
+//   - readingLevel: string (required, 'simple' | 'detailed')
+//   - createdAt: timestamp (optional, within +/-5m on create/add; immutable once set)
+//   - updatedAt: timestamp (optional, within +/-5m of request.time)
+//
+// Collection: users/{uid}/scans/{scanId}
+// Document ID: Scan ID (1..128 chars)
+// Access: Owner read/create/update/delete
+// Fields:
+//   - barcode: string (required, 4..20 chars; immutable on update)
+//   - productName: string (required, <= 160)
+//   - brand: string (required, <= 120)
+//   - imageUrl: string (<= 500, http/https URL or '') or null (required)
+//   - score: number (required, 0..100; rejects NaN)
+//   - tag: string (required, 'GREEN' | 'YELLOW' | 'RED')
+//   - profileId: string (required, <= 80)
+//   - favorite: bool (required)
+//   - allergenAlert: bool (required)
+//   - aiSummarySnapshot: map (<= 20 keys; common text fields bounded) or null (optional)
+//   - scannedAt: timestamp (required, <= request.time + 5m; allows offline PWA sync)
+//
+// Server-only collections (all client read/write denied):
+//   - ai_cache/{cacheKey}
+//   - rate_limits/{key}
+//   - billing_events/{eventId}
+//   - billing_intents/{intentId}
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Core Auth & Utility Helpers
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.uid == request.auth.uid;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.matches('^https?://.*');
+    }
+
+    function isValidIsoDateOrTimestampString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?)?$');
+    }
+
+    function isValidMonthKey(monthKey) {
+      return monthKey is string &&
+        monthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
+    function isRecentTimestamp(ts) {
+      return ts is timestamp &&
+        ts >= request.time - duration.value(5, 'm') &&
+        ts <= request.time + duration.value(5, 'm');
+    }
+
+    function isNotFutureTimestamp(ts) {
+      return ts is timestamp &&
+        ts <= request.time + duration.value(5, 'm');
+    }
+
+    function isValidOptionalMapString(mapData, key, maxLen) {
+      return !(key in mapData) ||
+        mapData[key] == null ||
+        (mapData[key] is string && mapData[key].size() <= maxLen);
+    }
+
+    function isValidStringItem(items, idx, minLen, maxLen) {
+      return items.size() <= idx ||
+        (items[idx] is string &&
+          items[idx].size() >= minLen &&
+          items[idx].size() <= maxLen);
+    }
+
+    function isValidStringList12(items) {
+      return items is list &&
+        items.size() <= 12 &&
+        isValidStringItem(items, 0, 1, 40) &&
+        isValidStringItem(items, 1, 1, 40) &&
+        isValidStringItem(items, 2, 1, 40) &&
+        isValidStringItem(items, 3, 1, 40) &&
+        isValidStringItem(items, 4, 1, 40) &&
+        isValidStringItem(items, 5, 1, 40) &&
+        isValidStringItem(items, 6, 1, 40) &&
+        isValidStringItem(items, 7, 1, 40) &&
+        isValidStringItem(items, 8, 1, 40) &&
+        isValidStringItem(items, 9, 1, 40) &&
+        isValidStringItem(items, 10, 1, 40) &&
+        isValidStringItem(items, 11, 1, 40);
+    }
+
+    function isValidStringList15(items) {
+      return items is list &&
+        items.size() <= 15 &&
+        isValidStringItem(items, 0, 1, 40) &&
+        isValidStringItem(items, 1, 1, 40) &&
+        isValidStringItem(items, 2, 1, 40) &&
+        isValidStringItem(items, 3, 1, 40) &&
+        isValidStringItem(items, 4, 1, 40) &&
+        isValidStringItem(items, 5, 1, 40) &&
+        isValidStringItem(items, 6, 1, 40) &&
+        isValidStringItem(items, 7, 1, 40) &&
+        isValidStringItem(items, 8, 1, 40) &&
+        isValidStringItem(items, 9, 1, 40) &&
+        isValidStringItem(items, 10, 1, 40) &&
+        isValidStringItem(items, 11, 1, 40) &&
+        isValidStringItem(items, 12, 1, 40) &&
+        isValidStringItem(items, 13, 1, 40) &&
+        isValidStringItem(items, 14, 1, 40);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidSubmittedData(submittedData) {
+      return submittedData is map &&
+        submittedData.size() > 0 &&
+        submittedData.size() <= 30 &&
+        isValidOptionalMapString(submittedData, 'productName', 160) &&
+        isValidOptionalMapString(submittedData, 'name', 160) &&
+        isValidOptionalMapString(submittedData, 'brand', 120) &&
+        isValidOptionalMapString(submittedData, 'ingredientsText', 4000) &&
+        isValidOptionalMapString(submittedData, 'servingSize', 60) &&
+        isValidOptionalMapString(submittedData, 'quantity', 60) &&
+        isValidOptionalMapString(submittedData, 'category', 80) &&
+        isValidOptionalMapString(submittedData, 'notes', 500) &&
+        (
+          !('ingredients' in submittedData) ||
+          submittedData.ingredients == null ||
+          (submittedData.ingredients is string && submittedData.ingredients.size() <= 4000) ||
+          (submittedData.ingredients is list && submittedData.ingredients.size() <= 100)
+        ) &&
+        (
+          !('imageUrl' in submittedData) ||
+          submittedData.imageUrl == null ||
+          (submittedData.imageUrl is string &&
+            submittedData.imageUrl.size() <= 500 &&
+            (submittedData.imageUrl == '' || isValidUrl(submittedData.imageUrl)))
+        );
+    }
+
+    function isValidProductSubmission(data) {
+      return data.keys().hasAll(['barcode', 'uid', 'submittedData', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['barcode', 'uid', 'submittedData', 'status', 'createdAt']) &&
+        data.barcode is string &&
+        data.barcode.matches('^[0-9]{8,14}$') &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        data.status == 'pending' &&
+        isValidSubmittedData(data.submittedData) &&
+        isRecentTimestamp(data.createdAt);
+    }
+
+    function isValidConsent(consent) {
+      return consent is map &&
+        consent.keys().hasAll(['aiProcessing', 'consentedAt', 'policyVersion']) &&
+        consent.keys().hasOnly(['aiProcessing', 'consentedAt', 'policyVersion']) &&
+        consent.aiProcessing is bool &&
+        (
+          consent.consentedAt == null ||
+          consent.consentedAt is timestamp ||
+          isValidIsoDateOrTimestampString(consent.consentedAt)
+        ) &&
+        consent.policyVersion is string &&
+        consent.policyVersion.size() >= 1 &&
+        consent.policyVersion.size() <= 40;
+    }
+
+    function isValidInitialUsage(usage) {
+      return usage is map &&
+        usage.keys().hasAll(['aiSummaries', 'ocrScans', 'extraOcrCredits', 'monthKey']) &&
+        usage.keys().hasOnly(['aiSummaries', 'ocrScans', 'extraOcrCredits', 'monthKey']) &&
+        usage.aiSummaries is int && usage.aiSummaries == 0 &&
+        usage.ocrScans is int && usage.ocrScans == 0 &&
+        usage.extraOcrCredits is int && usage.extraOcrCredits == 0 &&
+        isValidMonthKey(usage.monthKey);
+    }
+
+    function isValidUserEmailOnCreate(email) {
+      return (
+        (!('email' in request.auth.token) || request.auth.token.email == null) &&
+        (email == null || isValidEmail(email))
+      ) || (
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string &&
+        isValidEmail(email) &&
+        email.lower() == request.auth.token.email.lower()
+      );
+    }
+
+    function isValidUserMutableFields(data) {
+      return (
+        !('displayName' in data) ||
+        data.displayName == null ||
+        (data.displayName is string && data.displayName.size() <= 100)
+      ) && (
+        !('onboardingComplete' in data) ||
+        data.onboardingComplete is bool
+      ) && (
+        !('consent' in data) ||
+        isValidConsent(data.consent)
+      ) && (
+        !('activeProfileId' in data) ||
+        data.activeProfileId == null ||
+        (data.activeProfileId is string && data.activeProfileId.size() <= 80)
+      );
+    }
+
+    function isValidUserCreate(data) {
+      let allowedKeys = [
+        'email',
+        'displayName',
+        'onboardingComplete',
+        'consent',
+        'activeProfileId',
+        'plan',
+        'planExpiresAt',
+        'razorpayCustomerId',
+        'usage',
+        'createdAt'
+      ];
+      return data.keys().hasAll(allowedKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
+        isValidUserEmailOnCreate(data.email) &&
+        isValidUserMutableFields(data) &&
+        data.plan == 'free' &&
+        data.planExpiresAt == null &&
+        data.razorpayCustomerId == null &&
+        isValidInitialUsage(data.usage) &&
+        isRecentTimestamp(data.createdAt);
+    }
+
+    function isValidProfile(data) {
+      let requiredKeys = [
+        'name',
+        'avatarEmoji',
+        'type',
+        'dietTypes',
+        'allergens',
+        'customConcerns',
+        'readingLevel'
+      ];
+      let allowedKeys = [
+        'name',
+        'avatarEmoji',
+        'type',
+        'dietTypes',
+        'allergens',
+        'customConcerns',
+        'readingLevel',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(requiredKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 16 &&
+        data.type in ['adult', 'kid'] &&
+        isValidStringList15(data.dietTypes) &&
+        isValidStringList12(data.allergens) &&
+        data.customConcerns is string && data.customConcerns.size() <= 300 &&
+        data.readingLevel in ['simple', 'detailed'] &&
+        (!('updatedAt' in data) || isRecentTimestamp(data.updatedAt));
+    }
+
+    function isValidAiSummarySnapshot(snapshot) {
+      return snapshot == null || (
+        snapshot is map &&
+        snapshot.size() <= 20 &&
+        isValidOptionalMapString(snapshot, 'summary', 2000) &&
+        isValidOptionalMapString(snapshot, 'verdict', 500) &&
+        isValidOptionalMapString(snapshot, 'headline', 200) &&
+        isValidOptionalMapString(snapshot, 'model', 80) &&
+        isValidOptionalMapString(snapshot, 'readingLevel', 20)
+      );
+    }
+
+    function isValidScan(data) {
+      let requiredKeys = [
+        'barcode',
+        'productName',
+        'brand',
+        'imageUrl',
+        'score',
+        'tag',
+        'profileId',
+        'favorite',
+        'allergenAlert',
+        'scannedAt'
+      ];
+      let allowedKeys = [
+        'barcode',
+        'productName',
+        'brand',
+        'imageUrl',
+        'score',
+        'tag',
+        'profileId',
+        'favorite',
+        'allergenAlert',
+        'aiSummarySnapshot',
+        'scannedAt'
+      ];
+      return data.keys().hasAll(requiredKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
+        data.barcode is string && data.barcode.size() >= 4 && data.barcode.size() <= 20 &&
+        data.productName is string && data.productName.size() <= 160 &&
+        data.brand is string && data.brand.size() <= 120 &&
+        (
+          data.imageUrl == null ||
+          (data.imageUrl is string &&
+            data.imageUrl.size() <= 500 &&
+            (data.imageUrl == '' || isValidUrl(data.imageUrl)))
+        ) &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
+        data.tag in ['GREEN', 'YELLOW', 'RED'] &&
+        data.profileId is string && data.profileId.size() <= 80 &&
+        data.favorite is bool &&
+        data.allergenAlert is bool &&
+        (!('aiSummarySnapshot' in data) || isValidAiSummarySnapshot(data.aiSummarySnapshot)) &&
+        isNotFutureTimestamp(data.scannedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Public product catalog (SEO pages + signed-in scans); Admin SDK writes only
+    match /products/{barcode} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 2. Crowdsourced product submissions (append-only from clients; Admin SDK reviews)
+    match /product_submissions/{submissionId} {
+      allow read: if isDocOwner();
+      allow create: if isAuthenticated() &&
+        submissionId.size() >= 1 &&
+        submissionId.size() <= 128 &&
+        isValidProductSubmission(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 3. User account documents (strictly private; billing/plan/usage Admin SDK only)
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) &&
+        isValidUserCreate(request.resource.data);
+      allow update: if isOwner(uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'onboardingComplete',
+          'consent',
+          'activeProfileId'
+        ]) &&
+        (!('consent' in resource.data) || 'consent' in request.resource.data) &&
+        (!('onboardingComplete' in resource.data) || 'onboardingComplete' in request.resource.data) &&
+        isValidUserMutableFields(request.resource.data);
+      allow delete: if false;
+
+      // 4. Family/dietary profiles subcollection
+      match /profiles/{profileId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          profileId.size() >= 1 &&
+          profileId.size() <= 80 &&
+          isValidProfile(request.resource.data) &&
+          (!('createdAt' in request.resource.data) || isRecentTimestamp(request.resource.data.createdAt));
+        allow update: if isOwner(uid) &&
+          isValidProfile(request.resource.data) &&
+          (
+            (!('createdAt' in resource.data) &&
+              (!('createdAt' in request.resource.data) || isRecentTimestamp(request.resource.data.createdAt))) ||
+            ('createdAt' in resource.data &&
+              'createdAt' in request.resource.data &&
+              request.resource.data.createdAt == resource.data.createdAt)
+          );
+        allow delete: if isOwner(uid);
+      }
+
+      // 5. Scan history subcollection
+      match /scans/{scanId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+          scanId.size() >= 1 &&
+          scanId.size() <= 128 &&
+          isValidScan(request.resource.data);
+        allow update: if isOwner(uid) &&
+          isValidScan(request.resource.data) &&
+          request.resource.data.barcode == resource.data.barcode;
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // 6. Server-only collections (Admin SDK exclusively)
+    match /ai_cache/{cacheKey} {
+      allow read, write: if false;
+    }
+
+    match /rate_limits/{key} {
+      allow read, write: if false;
+    }
+
+    match /billing_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /billing_intents/{intentId} {
+      allow read, write: if false;
+    }
+
+    // 7. Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
