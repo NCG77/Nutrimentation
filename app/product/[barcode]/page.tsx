@@ -96,6 +96,11 @@ export default async function ProductSeoPage({
 
       <main id="main-content" className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4 pb-14 space-y-4">
         <section className="tactile-card bg-white p-5 space-y-4">
+          {product.isStale && (
+            <div className="rounded-2xl border-2 border-[#d97706] bg-[#fffbeb] px-4 py-3 text-xs font-bold text-[#78350f]">
+              Older data — recipes and serving sizes can change by batch or pack size. Always double-check the physical packet.
+            </div>
+          )}
           <div className="flex items-start justify-between gap-3">
             <div>
               <VerdictPill tag={baseScore.tag} label={baseScore.verdictLabel} />

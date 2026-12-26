@@ -3,18 +3,28 @@ import { scoreProduct } from "./scoring";
 import { normalizeNutriments } from "./units";
 import { ProductRecord } from "./types";
 
-const PRODUCT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const PRODUCT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export type ProductLookupResult =
+  | { status: "found"; product: ProductRecord; isStale: boolean }
+  | { status: "not_found" }
+  | { status: "upstream_error" };
 
 /**
  * Honest server-side 2-tier lookup:
  *  1) Firestore cached catalog (`products/{barcode}`)
  *  2) Open Food Facts API v0 with proper User-Agent header & normalized sodium units (g -> mg)
- * Never fabricates or hallucinates missing products.
+ *
+ * If cached data is older than 30 days and Open Food Facts times out, fails,
+ * or returns no usable record/nutrition data, returns the stale cached record
+ * flagged with `isStale: true` instead of discarding it. Distinguishes
+ * `not_found` from `upstream_error`.
  */
-export async function lookupProductByBarcode(
+export async function lookupProductByBarcodeDetailed(
   barcode: string
-): Promise<ProductRecord | null> {
+): Promise<ProductLookupResult> {
   const db = getAdminDb();
+  let staleCachedRecord: ProductRecord | null = null;
 
   if (db) {
     try {
@@ -22,8 +32,20 @@ export async function lookupProductByBarcode(
       if (snap.exists) {
         const data = snap.data() as ProductRecord & { updatedAt?: string };
         const ageMs = data.updatedAt ? Date.now() - new Date(data.updatedAt).getTime() : Infinity;
-        if (ageMs < PRODUCT_TTL_MS && data.nutriments) {
-          return { ...data, barcode };
+        if (data.nutriments) {
+          if (ageMs < PRODUCT_TTL_MS) {
+            return {
+              status: "found",
+              product: { ...data, barcode, isStale: false, lookupStatus: "fresh" },
+              isStale: false,
+            };
+          }
+          staleCachedRecord = {
+            ...data,
+            barcode,
+            isStale: true,
+            lookupStatus: "stale-fallback",
+          };
         }
       }
     } catch (err) {
@@ -44,10 +66,19 @@ export async function lookupProductByBarcode(
       }
     );
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (staleCachedRecord) {
+        return { status: "found", product: staleCachedRecord, isStale: true };
+      }
+      return res.status === 404 ? { status: "not_found" } : { status: "upstream_error" };
+    }
+
     const json = await res.json();
     if (!json || json.status !== 1 || !json.product) {
-      return null;
+      if (staleCachedRecord) {
+        return { status: "found", product: staleCachedRecord, isStale: true };
+      }
+      return { status: "not_found" };
     }
 
     const p = json.product as Record<string, unknown>;
@@ -65,7 +96,10 @@ export async function lookupProductByBarcode(
       normalized.sodiumMg !== null;
 
     if (!hasAnyNutrition && !p.ingredients_text) {
-      return null;
+      if (staleCachedRecord) {
+        return { status: "found", product: staleCachedRecord, isStale: true };
+      }
+      return { status: "not_found" };
     }
 
     const record: ProductRecord = {
@@ -111,6 +145,8 @@ export async function lookupProductByBarcode(
       confidence: hasAnyNutrition && p.ingredients_text ? "high" : "medium",
       nutritionScoreBase: 50,
       updatedAt: new Date().toISOString(),
+      isStale: false,
+      lookupStatus: "fresh",
     };
 
     record.nutritionScoreBase = scoreProduct(record, null).score;
@@ -119,17 +155,42 @@ export async function lookupProductByBarcode(
       await db
         .collection("products")
         .doc(barcode)
-        .set(record, { merge: true })
+        .set(
+          {
+            ...record,
+            isStale: false,
+            lookupStatus: "fresh",
+          },
+          { merge: true }
+        )
         .catch(() => {});
     }
 
-    return record;
+    return { status: "found", product: record, isStale: false };
   } catch (err) {
     console.error("[lookupProductByBarcode] OFF lookup failed", err);
-    return null;
+    if (staleCachedRecord) {
+      return { status: "found", product: staleCachedRecord, isStale: true };
+    }
+    return { status: "upstream_error" };
   }
 }
 
+/**
+ * Convenience wrapper over `lookupProductByBarcodeDetailed` that returns the
+ * `ProductRecord` when found, or `null` on `not_found` / `upstream_error`.
+ */
+export async function lookupProductByBarcode(
+  barcode: string
+): Promise<ProductRecord | null> {
+  const result = await lookupProductByBarcodeDetailed(barcode);
+  return result.status === "found" ? result.product : null;
+}
+
+/**
+ * Queries up to 12 cached products in the same `category` and returns up to 3
+ * alternatives scoring at least 12 points higher than `currentScore`.
+ */
 export async function fetchHigherScoringSwaps(
   category: string,
   currentBarcode: string,

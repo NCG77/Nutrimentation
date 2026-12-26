@@ -62,6 +62,16 @@ export interface ProductRecord {
   confidence: "high" | "medium" | "low";
   nutritionScoreBase: number;
   updatedAt?: string;
+  /** True when the cached catalog record is older than 30 days or served as a stale fallback. */
+  isStale?: boolean;
+  /** Indicates whether the lookup returned a fresh record or a stale cached fallback. */
+  lookupStatus?: "fresh" | "stale-fallback";
+  /** Optional pack-size or variant label (e.g., "₹10 sachet", "200g family pack"). */
+  packSizeNote?: string | null;
+  /** Original basis entered by the user during manual/OCR entry. */
+  entryBasis?: "per-100g" | "per-serving";
+  /** True when this record is stored/overridden locally on the user's device. */
+  localOverride?: boolean;
 }
 
 export interface UserProfile {

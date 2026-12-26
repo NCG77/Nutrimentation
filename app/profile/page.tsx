@@ -20,6 +20,8 @@ import { ALLERGENS, AVATAR_EMOJIS, DIET_GOALS } from "@/app/lib/constants";
 import { evaluateQuotaDecision, PLANS, resolveActivePlan } from "@/app/lib/entitlements";
 import { apiFetch } from "@/app/lib/apiClient";
 import { clearByokConfig, loadByokConfig, saveByokConfig } from "@/app/lib/byokStorage";
+import { clearLocalScanHistory, loadLocalScanHistory } from "@/app/lib/localHistory";
+import { clearLocalProductCache } from "@/app/lib/localProductCache";
 import { saveUserProfile, updateAiConsent } from "@/app/lib/userDb";
 import {
   AllergenId,
@@ -191,7 +193,12 @@ export default function ProfilePage() {
       const data = await apiFetch<Record<string, unknown>>("/api/account/export", {
         method: "POST",
       });
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const localScans = loadLocalScanHistory(user.uid);
+      const exportPayload = {
+        ...data,
+        localScans,
+      };
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -207,6 +214,8 @@ export default function ProfilePage() {
     setDeleting(true);
     try {
       await apiFetch("/api/account/delete", { method: "POST" });
+      clearLocalScanHistory(user.uid);
+      clearLocalProductCache();
       await logout();
       router.replace("/");
     } catch {

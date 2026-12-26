@@ -1,15 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Heart, Trash2, ArrowRightLeft } from "lucide-react";
+import { Heart, Trash2, ArrowRightLeft, HardDrive } from "lucide-react";
 import { useAuth } from "@/app/context/AuthContext";
 import {
-  deleteScanHistoryItem,
-  fetchScanHistory,
-  toggleScanFavorite,
-} from "@/app/lib/userDb";
+  clearLocalScanHistory,
+  deleteLocalScanHistoryItem,
+  getDaysUntilExpiry,
+  getLocalHistoryStats,
+  HISTORY_TTL_DAYS,
+  loadLocalScanHistory,
+  toggleLocalScanFavorite,
+} from "@/app/lib/localHistory";
 import { ScanHistoryItem, VerdictTag } from "@/app/lib/types";
 import { BrandHeader } from "@/app/components/ui/BrandHeader";
 import { BottomNav } from "@/app/components/ui/BottomNav";
@@ -20,23 +24,26 @@ import { ModalDialog } from "@/app/components/ui/ModalDialog";
 export default function HistoryPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
-  const [items, setItems] = useState<ScanHistoryItem[]>([]);
-  const [fetching, setFetching] = useState(true);
+  const [historyState, setHistoryState] = useState<ScanHistoryItem[] | null>(null);
   const [filter, setFilter] = useState<"ALL" | "FAV" | VerdictTag>("ALL");
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
   }, [loading, user, router]);
 
-  useEffect(() => {
-    if (!user) return;
-    fetchScanHistory(user.uid, 50)
-      .then(setItems)
-      .catch(() => {})
-      .finally(() => setFetching(false));
-  }, [user]);
+  const items = useMemo(
+    () => (user ? (historyState ?? loadLocalScanHistory(user.uid)) : []),
+    [user, historyState]
+  );
+
+  const approxKb = useMemo(() => {
+    if (!user || items.length === 0) return 0;
+    const stats = getLocalHistoryStats(user.uid);
+    return stats.count === 0 ? 0 : Math.max(1, Math.ceil(stats.approxBytes / 1024));
+  }, [user, items.length]);
 
   const filtered = items.filter((item) => {
     if (filter === "ALL") return true;
@@ -44,17 +51,25 @@ export default function HistoryPage() {
     return item.tag === filter;
   });
 
-  const toggleFav = async (item: ScanHistoryItem) => {
+  const toggleFav = (item: ScanHistoryItem) => {
     if (!user) return;
     const next = !item.favorite;
-    setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, favorite: next } : x)));
-    await toggleScanFavorite(user.uid, item.id, next).catch(() => {});
+    setHistoryState(toggleLocalScanFavorite(user.uid, item.id, next));
   };
 
-  const removeItem = async (id: string) => {
+  const removeItem = (id: string) => {
     if (!user) return;
-    setItems((prev) => prev.filter((x) => x.id !== id));
-    await deleteScanHistoryItem(user.uid, id).catch(() => {});
+    const next = deleteLocalScanHistoryItem(user.uid, id);
+    setHistoryState(next);
+    setCompareIds((prev) => prev.filter((x) => x !== id));
+  };
+
+  const handleClearAll = () => {
+    if (!user) return;
+    clearLocalScanHistory(user.uid);
+    setHistoryState([]);
+    setCompareIds([]);
+    setClearOpen(false);
   };
 
   const toggleCompare = (id: string) => {
@@ -91,6 +106,24 @@ export default function HistoryPage() {
           )}
         </div>
 
+        {/* Local Storage & 30-day Auto-Expiry Strip */}
+        <div className="rounded-2xl border-2 border-[#d4d0c5] bg-[#fffdf7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <HardDrive className="w-4 h-4 text-[#047857]" aria-hidden="true" />
+            Stored on this device · Auto-deletes after {HISTORY_TTL_DAYS} days
+            {items.length > 0 ? ` (~${approxKb} KB)` : ""}
+          </span>
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setClearOpen(true)}
+              className="text-[#dc2626] underline underline-offset-2 cursor-pointer"
+            >
+              Clear all
+            </button>
+          )}
+        </div>
+
         {/* Filter Chips */}
         <div className="flex gap-2 overflow-x-auto pb-1">
           {(["ALL", "FAV", "GREEN", "YELLOW", "RED"] as const).map((f) => (
@@ -118,16 +151,14 @@ export default function HistoryPage() {
           ))}
         </div>
 
-        {fetching ? (
-          <p className="text-sm font-bold text-muted py-6 text-center">Loading your scans…</p>
-        ) : filtered.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="tactile-card bg-white p-8 text-center space-y-3">
             <div className="flex justify-center">
               <MascotBadge mood="detective" size={72} decorative />
             </div>
             <h2 className="text-xl font-bold text-ink">No snacks here yet!</h2>
             <p className="text-sm font-semibold text-muted">
-              Scan a packet barcode to start building your family’s safe snack shelf.
+              Scan a packet barcode to start building your device’s quick 30-day snack shelf.
             </p>
             <Link href="/scan" className="btn-tactile btn-emerald inline-flex">
               Scan First Snack
@@ -137,6 +168,7 @@ export default function HistoryPage() {
           <ul className="space-y-3" role="list">
             {filtered.map((item) => {
               const selectedForCompare = compareIds.includes(item.id);
+              const daysLeft = getDaysUntilExpiry(item.scannedAt);
               return (
                 <li key={item.id} className="tactile-card bg-white p-4 flex items-center gap-3">
                   <div
@@ -165,6 +197,9 @@ export default function HistoryPage() {
                         tag={item.tag}
                         label={item.allergenAlert ? "Allergen!" : item.tag}
                       />
+                      <span className="text-[10px] font-bold text-muted px-2 py-0.5 rounded-full bg-[#f5f2e8]">
+                        {daysLeft === 0 ? "Expires today" : `${daysLeft}d left`}
+                      </span>
                       <button
                         type="button"
                         onClick={() => toggleCompare(item.id)}
@@ -241,6 +276,35 @@ export default function HistoryPage() {
             })}
           </div>
         )}
+      </ModalDialog>
+
+      <ModalDialog
+        open={clearOpen}
+        onClose={() => setClearOpen(false)}
+        title="Clear local scan history?"
+        titleId="clear-history-modal-title"
+      >
+        <div className="space-y-4">
+          <p className="text-sm font-semibold text-muted">
+            This removes all saved scan records from this device immediately. Your profiles and allergy rules are not affected.
+          </p>
+          <div className="flex gap-2 justify-end">
+            <button
+              type="button"
+              onClick={() => setClearOpen(false)}
+              className="btn-tactile btn-white text-sm !min-h-[42px] px-4"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="btn-tactile btn-berry text-sm !min-h-[42px] px-4"
+            >
+              Clear All
+            </button>
+          </div>
+        </div>
       </ModalDialog>
 
       <BottomNav />
